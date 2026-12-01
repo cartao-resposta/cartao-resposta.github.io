@@ -949,7 +949,7 @@ tr.me td{font-weight:700}
     </div>
   </section>
 
-  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 24nov-turmas2</span></div>
+  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 1dez-disciplinas</span></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -4509,16 +4509,23 @@ window.__loadFirebase=function(){
     h+='<div class="eb-card2"><div class="eb-tt">Publicar minhas turmas</div>'
       +'<div class="eb-muted">Envia as turmas e alunos que você já cadastrou ('+minhas.length+' com alunos) para a escola. As notas não vão junto.'+(isMaster()?' Como administrador, suas turmas são publicadas aqui <b>automaticamente</b> sempre que mudam (por exemplo, ao importar a planilha).':'')+'</div>'
       +'<button class="eb-mini" id="eb-pub-turmas" style="margin-top:12px"'+(minhas.length?'':' disabled')+'>Publicar minhas turmas atuais</button></div>';
+    var stt=readLS("esc_turmas_status",null), emA=readLS("esc_turmas_em",0);
+    function hh(t){ try{ return new Date(t).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); }catch(e){ return ""; } }
+    if(isMaster()){
+      h+='<div class="eb-card2"><div class="eb-tt">Publicação automática</div><div class="eb-muted">'+(stt?(stt.ok?'Última: <b>'+hh(stt.em)+'</b> · '+stt.n+' turma'+(stt.n!==1?'s':'')+' com alunos publicadas.':'<span style="color:var(--bad,#E23D4B)"><b>Falhou</b> em '+hh(stt.em)+' (sem permissão para gravar na escola). Veja a regra do Firebase para o administrador.</span>'):'Ainda não publicou neste aparelho. Abra o app como administrador e aguarde alguns segundos.')+'</div></div>';
+    } else {
+      h+='<div class="eb-card2"><div class="eb-tt">Atualização pelo administrador</div><div class="eb-muted">'+(turmasDoc&&turmasDoc.em?'Lista da escola publicada em <b>'+hh(turmasDoc.em)+'</b>. ':'Nenhuma lista recebida da escola. ')+(emA?'Aplicada neste aparelho em '+hh(emA)+'.':'Ainda não aplicada neste aparelho.')+'</div><button class="eb-mini solid" id="eb-turmas-now" style="margin-top:10px">Atualizar turmas agora</button><div id="eb-turmas-msg" class="eb-muted" style="margin-top:6px"></div></div>';
+    }
     return h;
   }
   var ltAsk=null;
   /* turmas do administrador entram sozinhas nos apps dos professores (soma e atualiza; nada some) */
   function normNome(x){ return String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim().toLowerCase(); }
-  function autoMesclar(d){
-    if(!d||!d.roster||isMaster()) return;
-    if(d.por&&B.uid&&d.por===B.uid) return;
-    var em=d.em||0, ult=readLS("esc_turmas_em",0); if(!em||em<=ult) return;
-    if(typeof store==="undefined"||!store) return;
+  function autoMesclar(d,force){
+    if(!d||!d.roster||isMaster()) return 0;
+    if(!force&&d.por&&B.uid&&d.por===B.uid) return 0;
+    var em=d.em||0, ult=readLS("esc_turmas_em",0); if(!force&&(!em||em<=ult)) return 0;
+    if(typeof store==="undefined"||!store) return 0;
     var ro=store.roster||{}, novos=0, mudou=false;
     Object.keys(d.roster).forEach(function(k){
       var t=d.roster[k]||{}, src=Array.isArray(t.al)?t.al.map(String):[]; if(!src.length) return;
@@ -4533,6 +4540,7 @@ window.__loadFirebase=function(){
       try{ fillTurmaPicker(); }catch(e){} try{ renderListaAlunos(); }catch(e){} try{ renderResults(); }catch(e){}
       try{ if(typeof toast==="function") toast("Turmas da escola atualizadas: "+novos+" aluno"+(novos!==1?"s":"")+" novo"+(novos!==1?"s":"")+"."); }catch(e){}
     }
+    return novos;
   }
   function isMaster(){ try{ return !!localStorage.getItem("rectius_master_hint"); }catch(e){ return false; } }
   function isAdm(){ return !!(B.admin||isMaster()); }
@@ -4548,13 +4556,14 @@ window.__loadFirebase=function(){
     var r=currentRoster(), com=Object.keys(r).filter(function(k){ return (r[k].al||[]).length>0; });
     if(!com.length) return;
     var h=hashS(JSON.stringify(r)); if(readLS("esc_turmas_pub",null)===h) return;
-    pubBusy=true; try{ var ok=await B.publicarTurmas(perfil.cod,r,perfil.nome); if(ok) writeLS("esc_turmas_pub",h); }catch(e){} pubBusy=false;
+    pubBusy=true; var ok=false; try{ ok=await B.publicarTurmas(perfil.cod,r,perfil.nome); if(ok) writeLS("esc_turmas_pub",h); }catch(e){} writeLS("esc_turmas_status",{ok:!!ok,em:Date.now(),n:com.length}); pubBusy=false;
   }
   setTimeout(autoPublicar,7000); setInterval(function(){ if(!document.hidden) autoPublicar(); },25000);
   function bindTurmas(){
     Array.prototype.forEach.call(document.querySelectorAll("[data-lt]"),function(el){ el.onclick=function(){ ltAsk=el.getAttribute("data-lt"); renderSheet(); }; });
     Array.prototype.forEach.call(document.querySelectorAll("[data-ltno]"),function(el){ el.onclick=function(){ ltAsk=null; renderSheet(); }; });
     Array.prototype.forEach.call(document.querySelectorAll("[data-ltok]"),function(el){ el.onclick=async function(){ var k=el.getAttribute("data-ltok"); el.disabled=true; var r=JSON.parse(JSON.stringify((turmasDoc&&turmasDoc.roster)||{})); delete r[k]; await gravarTurmasDoc(r); ltAsk=null; renderSheet(); }; });
+    var tn=$("eb-turmas-now"); if(tn) tn.onclick=function(){ var n=autoMesclar(turmasDoc,true), m=$("eb-turmas-msg"); if(m) m.textContent=(!turmasDoc||!turmasDoc.roster)?"Nenhuma lista da escola recebida ainda.":(n?n+" aluno"+(n!==1?"s":"")+" novo"+(n!==1?"s":"")+" adicionado"+(n!==1?"s":"")+".":"Seu app já está igual à lista da escola."); };
     var la=$("eb-lt-all"); if(la) la.onclick=function(){ ltAsk="__all"; renderSheet(); };
     var lo=$("eb-lt-allok"); if(lo) lo.onclick=async function(){ lo.disabled=true; await gravarTurmasDoc({}); ltAsk=null; renderSheet(); };
     var a=$("eb-aplicar-turmas"); if(a)a.onclick=function(){
@@ -4872,8 +4881,17 @@ function draw(){
     try{ if(r&&r.turma&&store.done2[r.mod||"m1"]&&store.done2[r.mod||"m1"][r.turma]){ var nm=r.aluno||r.name; store.done2[r.mod||"m1"][r.turma]=store.done2[r.mod||"m1"][r.turma].filter(function(a){ return a!==nm; }); saveDone2(); } }catch(e){}
     saveRes(); try{ if(r&&r.fromEsc&&window.MestreAPI&&MestreAPI.escApagar) MestreAPI.escApagar(r); }catch(e){} try{ updateResCount(); }catch(e){} draw(); toast("Nota excluída."); }); }; });
   var bx=$("#pvX"); if(bx) bx.onclick=async function(){
-    var rows=[["Aluno","Turma","Prova","Corrigido por","Período","Acertos","Total de questões","Nota (0–10)"]];
-    list.forEach(function(r){ var p=perDe(r); rows.push([r.name||r.aluno||"",r.turmaNome||r.turma||"",modLabel(r),r.prof||"",p?p+"º":"",r.total,r.nq||"",nota10(r)]); });
+    /* acertos por disciplina: o dado já está em cada correção (r.per); só o nome da disciplina varia conforme o cartão */
+    function discNomes(r){
+      var n=(r.per&&r.per.length)||0, a=Array.isArray(r.areas)?r.areas.filter(function(x){ return x!=null&&String(x).trim()!==""; }):[];
+      if(a.length>=n&&n) return a.slice(0,n).map(String);
+      var kd=[]; try{ kd=(store.key&&store.key.disc)||[]; }catch(e){}
+      var out=[]; for(var i=0;i<n;i++){ out.push(String(a[i]||((r.mod==="m1"||!r.mod)&&kd[i])||("Disciplina "+(i+1)))); } return out;
+    }
+    var nomes=[]; list.forEach(function(r){ discNomes(r).forEach(function(x){ if(nomes.indexOf(x)<0) nomes.push(x); }); });
+    var rows=[["Aluno","Turma","Prova","Corrigido por","Período","Acertos (total)"].concat(nomes.map(function(x){ return "Acertos · "+x; }),["Total de questões","Nota (0–10)"])];
+    list.forEach(function(r){ var p=perDe(r), dn=discNomes(r), pc=nomes.map(function(x){ var i=dn.indexOf(x); return (i>=0&&r.per&&r.per[i]!=null)?r.per[i]:""; });
+      rows.push([r.name||r.aluno||"",r.turmaNome||r.turma||"",modLabel(r),r.prof||"",p?p+"º":"",r.total].concat(pc,[r.nq||"",nota10(r)])); });
     var bytes=xlsxBytes("Notas",rows), tag=(vP.per&&vP.per!=="all"&&vP.per!=="semper")?(vP.per+"periodo"):"todos";
     try{ await entregarArquivo(bytes,"notas-"+tag+"-"+new Date().toISOString().slice(0,10)+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"); }catch(e){ toast("Não consegui gerar a planilha."); } };
 }
