@@ -949,7 +949,7 @@ tr.me td{font-weight:700}
     </div>
   </section>
 
-  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 1dez-disciplinas</span></div>
+  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 1dez-nomes2</span></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -1346,10 +1346,14 @@ function renderListaAlunos(){
   if(!any) box.innerHTML='<div style="font-size:13px;color:var(--muted);margin-top:12px">Nenhum aluno cadastrado ainda. Use o campo acima para cadastrar.</div>';
 }
 $("#filtroTurma").onchange=renderListaAlunos;
-function showRoster(){
+let rosterDirty="";
+$("#rosterAlunos").addEventListener("input",()=>{ rosterDirty=$("#rosterTurma").value; });
+function showRoster(force){
   const id=$("#rosterTurma").value; if(!id) return;
   const al=(store.roster[id]&&store.roster[id].al)||[];
-  $("#rosterAlunos").value=al.join("\n");
+  /* não apaga o que está sendo digitado quando a sincronização atualiza a tela */
+  if(force===true||force&&force.type==='change'||rosterDirty!==id) $("#rosterAlunos").value=al.join("\n");
+  if(force===true||force&&force.type==='change') rosterDirty="";
   const pend=pending(id);
   $("#rosterInfo").querySelector("span").textContent = al.length
     ? al.length+" aluno"+(al.length!=1?"s":"")+" cadastrado"+(al.length!=1?"s":"")+" · "+pend.length+" pendente"+(pend.length!=1?"s":"")+" na rodada atual"
@@ -1363,7 +1367,8 @@ $("#rosterSave").onclick=()=>{
   store.roster[id]={n:nm, al:nomes}; saveRoster();
   for(const m of ["m1","m2d1","m2d2"]){ const dm=store.done2[m]; if(dm[id]) dm[id]=dm[id].filter(a=>nomes.includes(a)); } saveDone2();
   toast(nomes.length+" aluno"+(nomes.length!=1?"s":"")+" salvo"+(nomes.length!=1?"s":"")+" em "+nm);
-  showRoster(); renderListaAlunos();
+  rosterDirty=""; showRoster(true); renderListaAlunos();
+  try{ if(window.MestreAPI&&MestreAPI.resolverNomes) MestreAPI.resolverNomes(); }catch(e){}
 };
 $("#rosterReset").onclick=()=>{
   const id=$("#rosterTurma").value; if(!id) return;
@@ -4863,7 +4868,12 @@ function draw(){
     h+='<div class="card" style="padding:0;overflow:hidden;margin-top:10px"><div class="tablewrap"><table><thead><tr><th>Aluno</th><th>Turma</th><th>Prova</th><th>Corrigido por</th><th class="n">Acertos</th><th class="n">Nota</th><th>Período</th><th></th></tr></thead><tbody>';
     list.forEach(function(r){
       var p=perDe(r);
-      h+='<tr><td>'+esc(r.name||r.aluno||"—")+'</td><td>'+esc(r.turmaNome||r.turma||"—")+'</td><td style="font-size:12px">'+esc(modLabel(r))+'</td><td style="font-size:12px">'+esc(r.prof||"eu")+'</td><td class="n">'+r.total+'/'+(r.nq||"?")+'</td><td class="n"><b>'+nota10(r).toFixed(1)+'</b></td>'
+      var quem=""; if(/^Aluno ·/.test(String(r.name||""))&&r.turma&&store.roster[r.turma]){
+        var usados={}; store.res.forEach(function(x){ if(x!==r&&x.turma===r.turma&&(x.mod||"m1")===(r.mod||"m1")) usados[x.name]=1; });
+        var op=(store.roster[r.turma].al||[]).filter(function(a){ return !usados[a]; });
+        quem='<br><select data-who="'+esc(r.id)+'" class="fldsel" style="margin-top:4px;padding:4px 6px;font-size:12px"><option value="">Quem é este aluno?</option>'+op.map(function(a){ return '<option>'+esc(a)+'</option>'; }).join('')+'</select>';
+      }
+      h+='<tr><td>'+esc(r.name||r.aluno||"—")+quem+'</td><td>'+esc(r.turmaNome||r.turma||"—")+'</td><td style="font-size:12px">'+esc(modLabel(r))+'</td><td style="font-size:12px">'+esc(r.prof||"eu")+'</td><td class="n">'+r.total+'/'+(r.nq||"?")+'</td><td class="n"><b>'+nota10(r).toFixed(1)+'</b></td>'
         +'<td><select data-per="'+r.id+'" class="fldsel" style="padding:4px 6px;font-size:12px"><option value=""'+(p===""?" selected":"")+'>—</option>'+PER.map(function(x){ return '<option value="'+x+'"'+(p===x?" selected":"")+'>'+x+'º</option>'; }).join('')+'</select></td>'
         +'<td><button class="btn ghost danger" style="padding:5px 9px;font-size:12px" data-pdel="'+r.id+'">excluir</button></td></tr>';
     });
@@ -4875,6 +4885,11 @@ function draw(){
   Array.prototype.forEach.call(body.querySelectorAll("[data-per]"),function(s){ s.onchange=function(){
     var r=store.res.find(function(x){ return String(x.id)===String(s.getAttribute("data-per")); }); if(!r) return;
     r.periodo=s.value; saveRes(); try{ if(r.fromEsc){ if(window.MestreAPI&&MestreAPI.escEditar) MestreAPI.escEditar(r); } else { if(window.MestreAPI&&MestreAPI.resEditado) MestreAPI.resEditado([r.id]); if(window.EscSync) EscSync.edit([r.id]); } }catch(e){} draw(); }; });
+  Array.prototype.forEach.call(body.querySelectorAll("[data-who]"),function(s){ s.onchange=function(){ if(!s.value) return;
+    var r=store.res.find(function(x){ return String(x.id)===String(s.getAttribute("data-who")); }); if(!r) return;
+    r.name=s.value; r.aluno=s.value;
+    try{ if(r.turma){ var mod=r.mod||"m1"; if(!store.done2[mod]) store.done2[mod]={}; var dm=store.done2[mod]; if(!dm[r.turma]) dm[r.turma]=[]; if(dm[r.turma].indexOf(s.value)<0) dm[r.turma].push(s.value); saveDone2(); } }catch(e){}
+    saveRes(); try{ if(!r.fromEsc&&window.MestreAPI&&MestreAPI.resEditado) MestreAPI.resEditado([r.id]); }catch(e){} toast("Aluno identificado."); draw(); }; });
   Array.prototype.forEach.call(body.querySelectorAll("[data-pdel]"),function(b){ b.onclick=function(){ armButton(b,"excluir?",function(){
     var id=b.getAttribute("data-pdel"), r=store.res.find(function(x){ return String(x.id)===String(id); });
     store.res=store.res.filter(function(x){ return String(x.id)!==String(id); });
@@ -5345,7 +5360,7 @@ async function importarArquivo(file){
 function aplicarImport(){
   var ro=store.roster||{};
   Object.keys(M.imp||{}).forEach(function(id){ if(!ro[id]) ro[id]={n:id,al:[]}; ro[id].al=M.imp[id].final; });
-  store.roster=ro; saveRoster(); M.imp=null; refreshUI();
+  store.roster=ro; saveRoster(); M.imp=null; refreshUI(); try{ resolverNomes(); }catch(e){}
 }
 
 /* ---------- nuvem: turmas e nomes dos alunos (só o administrador acessa) ---------- */
@@ -5386,7 +5401,18 @@ async function rosterMap(salt){
 }
 function resDoc(r,aid){
   var o=JSON.parse(JSON.stringify(r)); delete o.name; delete o.aluno; o.aid=aid;
-  return { id:String(r.id), per:String(r.periodo||""), mod:r.mod||"m1", turma:r.turma||"", aid:aid, roll:r.roll||"", total:r.total||0, nq:r.nq||0, ts:r.ts||"", d:JSON.stringify(o) };
+  var nome=String(r.aluno||r.name||""); if(/^Aluno ·/.test(nome)) nome="";
+  return { id:String(r.id), nome:nome, per:String(r.periodo||""), mod:r.mod||"m1", turma:r.turma||"", aid:aid, roll:r.roll||"", total:r.total||0, nq:r.nq||0, ts:r.ts||"", d:JSON.stringify(o) };
+}
+/* nomes que chegaram só como código ("Aluno ·xxxx") voltam a ter nome assim que o aluno entra na turma */
+async function resolverNomes(){
+  if(!M.active) return 0;
+  var pend=store.res.filter(function(r){ return r&&r.aid&&/^Aluno ·/.test(String(r.name||"")); }); if(!pend.length) return 0;
+  var salt=await ensureSalt(), rm=await rosterMap(salt), n=0;
+  pend.forEach(function(r){ var nm=rm[r.aid]; if(!nm) return; r.name=nm; r.aluno=nm; n++;
+    try{ if(r.turma){ var mod=r.mod||"m1"; if(!store.done2[mod]) store.done2[mod]={}; var dm=store.done2[mod]; if(!dm[r.turma]) dm[r.turma]=[]; if(dm[r.turma].indexOf(nm)<0) dm[r.turma].push(nm); } }catch(e){} });
+  if(n){ M.applying=true; try{ saveRes(); try{ saveDone2(); }catch(e){} }finally{ M.applying=false; } try{ refreshUI(); }catch(e){} try{ toast(n+" nome"+(n!==1?"s":"")+" de aluno recuperado"+(n!==1?"s":"")+"."); }catch(e){} }
+  return n;
 }
 async function syncRes(pull){
   var salt=await ensureSalt(), meta=syncMeta(), synced=new Set(meta.res.map(String)), i;
@@ -5395,6 +5421,11 @@ async function syncRes(pull){
   /* exclusões feitas aqui chegam à nuvem */
   var gone=meta.res.filter(function(id){ return !localIds.has(String(id)); });
   for(i=0;i<gone.length;i++){ try{ await MC.delDoc("resultados/"+gone[i]); }catch(e){} synced.delete(String(gone[i])); }
+  /* uma vez: notas que já estavam na nuvem só com o código passam a levar também o nome do aluno */
+  if(!meta.nomesV2){
+    for(i=0;i<mineRes.length;i++){ var r0=mineRes[i], n0=String(r0.aluno||r0.name||""); if(!n0||/^Aluno ·/.test(n0)||!synced.has(String(r0.id))) continue; try{ await MC.setDoc("resultados/"+r0.id,resDoc(r0,await aidOf(n0,salt))); }catch(e){} }
+    var mv=syncMeta(); mv.nomesV2=1; setSyncMeta(mv); meta=syncMeta();
+  }
   /* novos resultados daqui sobem */
   for(i=0;i<mineRes.length;i++){
     var r=mineRes[i], id=String(r.id); if(synced.has(id)) continue;
@@ -5402,7 +5433,7 @@ async function syncRes(pull){
     await MC.setDoc("resultados/"+id,resDoc(r,aid)); synced.add(id);
   }
   if(pull){
-    var rm=await rosterMap(salt), added=0, remote=await MC.list("resultados");
+    var rm=await rosterMap(salt), added=0, ach=false, remote=await MC.list("resultados");
     var remIds=new Set(remote.map(function(d){ return String(d.id||d.__id); }));
     var apagar=Array.from(synced).filter(function(id){ return localIds.has(id)&&!remIds.has(id); });
     if(apagar.length&&!(remIds.size===0&&apagar.length>5)){
@@ -5413,16 +5444,20 @@ async function syncRes(pull){
     }
     for(i=0;i<remote.length;i++){
       var d=remote[i], rid=String(d.id||d.__id);
-      if(localIds.has(rid)||synced.has(rid)) { synced.add(rid); continue; }
+      if(localIds.has(rid)||synced.has(rid)) {
+        synced.add(rid);
+        if(d.nome){ var lr=store.res.find(function(x){ return !x.fromEsc&&String(x.id)===rid&&/^Aluno ·/.test(String(x.name||"")); }); if(lr){ lr.name=d.nome; lr.aluno=d.nome; ach=true; try{ if(lr.turma){ var md0=lr.mod||"m1"; if(!store.done2[md0]) store.done2[md0]={}; var dd0=store.done2[md0]; if(!dd0[lr.turma]) dd0[lr.turma]=[]; if(dd0[lr.turma].indexOf(d.nome)<0) dd0[lr.turma].push(d.nome); } }catch(e){} } }
+        continue;
+      }
       try{
-        var o=JSON.parse(d.d), nm=rm[d.aid];
+        var o=JSON.parse(d.d), nm=d.nome||rm[d.aid];
         o.name=nm||("Aluno ·"+String(d.aid||"").slice(0,4)); o.aluno=nm||""; o.from="nuvem";
         M.applying=true; store.res.push(o); M.applying=false;
         if(nm&&o.turma){ var mod=o.mod||"m1"; if(!store.done2[mod]) store.done2[mod]={}; var dm=store.done2[mod]; if(!dm[o.turma]) dm[o.turma]=[]; if(dm[o.turma].indexOf(nm)<0) dm[o.turma].push(nm); }
         synced.add(rid); added++;
       }catch(e){ M.applying=false; }
     }
-    if(added){ M.applying=true; try{ saveRes(); saveDone2(); }finally{ M.applying=false; } refreshUI(); }
+    if(added||ach){ M.applying=true; try{ saveRes(); saveDone2(); }finally{ M.applying=false; } refreshUI(); }
   }
   meta.res=Array.from(synced); setSyncMeta(meta);
 }
@@ -5475,7 +5510,7 @@ async function syncAll(pull){
   M.st.busy=true; updateStatus();
   try{
     await flush();
-    await syncLib(pull); await syncGab(pull); await syncRoster(pull); await syncRes(pull);
+    await syncLib(pull); await syncGab(pull); await syncRoster(pull); try{ await resolverNomes(); }catch(e){} await syncRes(pull);
     if(M.wrote){ var rv={t:Date.now(),by:M.dev}; await MC.setDoc("config/rev",rv); var mm=syncMeta(); mm.rev=rv.t; setSyncMeta(mm); M.wrote=false; }
     else if(pull){ try{ var rv2=await MC.getDoc("config/rev"); if(rv2){ var m3=syncMeta(); m3.rev=rv2.t; setSyncMeta(m3); } }catch(e){} }
     M.st.last=Date.now(); M.st.err=null; M.st.pending=0;
@@ -5707,7 +5742,7 @@ async function boot(){
   var hint=null; try{ hint=localStorage.getItem(HINT); }catch(e){}
   if(hint){ var ok=await MC.initFirebase(); if(ok&&MC.master){ try{ await activate(); }catch(e){} } }
 }
-window.MestreAPI={ escApagar:escApagar, escEditar:escEditar, _escApply:escApply, _escStart:escStart,  resEditado:function(ids){ if(!M.active) return; var m=syncMeta(), set=new Set((ids||[]).map(String)); m.res=m.res.filter(function(x){ return !set.has(String(x)); }); setSyncMeta(m); scheduleSync(); },
+window.MestreAPI={ resolverNomes:resolverNomes, escApagar:escApagar, escEditar:escEditar, _escApply:escApply, _escStart:escStart,  resEditado:function(ids){ if(!M.active) return; var m=syncMeta(), set=new Set((ids||[]).map(String)); m.res=m.res.filter(function(x){ return !set.has(String(x)); }); setSyncMeta(m); scheduleSync(); },
   cartaoApagado:function(id){ if(!M.active) return; (async function(){ try{ await MC.delDoc("gabaritos/"+id); var m=syncMeta(); delete m.gab[id]; setSyncMeta(m); scheduleSync(); }catch(e){} })(); },  _poll:function(){ return 0; },  _lerXlsx:lerXlsx, _turmas:turmasDaPlanilha, _plano:planoImport, _imp:importarArquivo, _aplicar:aplicarImport,  _M:M, _MC:MC, _LIB:LIB, activate:activate, syncAll:syncAll, autosave:autosave, abrir:abrir, novo:novo, duplicar:duplicar, excluir:excluir, openPanel:openPanel, aidOf:aidOf, boot:boot };
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot); else boot();
 })();
