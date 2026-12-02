@@ -949,7 +949,7 @@ tr.me td{font-weight:700}
     </div>
   </section>
 
-  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 2dez-adm</span></div>
+  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 2dez-giro</span></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -1840,12 +1840,50 @@ $("#shootBtn").onclick=()=>fileEl.click();
 $("#reshootBtn").onclick=()=>fileEl.click();
 fileEl.onchange=async e=>{ const f=e.target.files[0]; e.target.value=""; if(f) await handleShot(f,false); };
 
+/* ---- giro automático (celular na horizontal / cartão de lado) ---- */
+function girarWork(work,deg){
+  const w=work.w,h=work.h, cv=document.createElement("canvas");
+  const swap=(deg===90||deg===270); cv.width=swap?h:w; cv.height=swap?w:h;
+  const ctx=cv.getContext("2d",{willReadFrequently:true});
+  ctx.translate(cv.width/2,cv.height/2); ctx.rotate(deg*Math.PI/180); ctx.drawImage(work.cv,-w/2,-h/2);
+  return {cv,ctx,w:cv.width,h:cv.height,data:ctx.getImageData(0,0,cv.width,cv.height)};
+}
+function quadPaisagem(c){
+  if(!c) return false; const d=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+  const wS=(d(c[0],c[1])+d(c[3],c[2]))/2, hS=(d(c[0],c[3])+d(c[1],c[2]))/2; return wS>hS*1.05;
+}
+function pontuarLeitura(gray,corners){
+  if(!corners) return -1;
+  try{ const H=solveH(corners); const r=mRead(gray,H,store.sens); return r&&r.answers?r.answers.filter(function(x){return x!=null;}).length:0; }catch(e){ return -1; }
+}
+async function autoGirar(work,gray,corners){
+  const s0=pontuarLeitura(gray,corners);
+  const nq=(typeof mNQ==='function'?mNQ():0)||40, deitado=corners&&quadPaisagem(corners);
+  if(deitado&&s0>=Math.round(nq*0.9)) return null;             // leitura normal completa: não mexe
+  let best=null, bestS=s0;
+  const tent=deitado?[180]:[90,270,180], margem180=Math.max(5,Math.round(nq*0.25));
+  for(const deg of tent){
+    const w2=girarWork(work,deg), g2=toGray(w2.data), c2=mDetect(g2);
+    if(!c2) continue;
+    if(deg!==180&&!quadPaisagem(c2)&&quadPaisagem(corners)) continue;
+    const sc=pontuarLeitura(g2,c2);
+    const bonus=(deg!==180&&quadPaisagem(c2)&&!(corners&&quadPaisagem(corners)))?1:0;   // desempate: prefere quadro deitado
+    if(sc+bonus>bestS+(deg===180?margem180:0)){ bestS=sc+bonus; best={work:w2,gray:g2,corners:c2}; }
+  }
+  return best;
+}
 async function handleShot(file,isKey){
   showProc(true,"Lendo o cartão…");
   try{
-    const {img,work}=await loadWorkingImage(file);
-    const gray=toGray(work.data);
-    const corners=mDetect(gray);
+    const loaded=await loadWorkingImage(file);
+    const img=loaded.img;
+    let work=loaded.work, gray=toGray(work.data), corners=mDetect(gray);
+    /* Foto "de lado" (celular na horizontal / cartão girado): só tenta girar quando a leitura normal
+       falhou ou o quadro dos cantos saiu em pé; a leitura normal em pé nunca é alterada. */
+    try{
+      const rot=await autoGirar(work,gray,corners);
+      if(rot){ work=rot.work; gray=rot.gray; corners=rot.corners; }
+    }catch(e){}
     CURR={img,work,gray,corners,mode:"auto",read:null,isKey};
     if(!corners){
       showProc(false);
