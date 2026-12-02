@@ -949,7 +949,7 @@ tr.me td{font-weight:700}
     </div>
   </section>
 
-  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 2dez-adm</span></div>
+  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 2dez-coordenadores</span></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -4418,7 +4418,7 @@ window.__loadFirebase=function(){
   /* ---------- Estado do shell ---------- */
   var perfil=null, selAreas=[], profs=[], turmasDoc=null, gabs=[], tab="turmas", unsub=[], coords=[], coordAreas=[], coordUn=[];
   function stop(){unsub.forEach(function(u){try{u();}catch(e){}});unsub=[];coordParar();}
-  window.EscolaAPI={B:B,DISC:DISC,perfil:function(){return perfil&&!perfil.__adm?perfil:null;},salvarDisciplinas:async function(list){ if(!perfil) return false; perfil.disciplinas=list.slice(); await B.setPerfil(perfil); if(B.mode==="cloud"){ try{ await B.db.doc(B.base(perfil.cod)+"/professores/"+B.uid).set({nome:perfil.nome,mat:perfil.mat,areas:perfil.areas,disciplinas:perfil.disciplinas,em:Date.now()}); }catch(e){ return false; } } return true; },refresh:function(){ if($("eb-panel").style.display==="flex") renderSheet(); }};
+  window.EscolaAPI={B:B,DISC:DISC,perfil:function(){return perfil;},salvarDisciplinas:async function(list){ if(!perfil) return false; perfil.disciplinas=list.slice(); await B.setPerfil(perfil); if(B.mode==="cloud"){ try{ await B.db.doc(B.base(perfil.cod)+"/professores/"+B.uid).set({nome:perfil.nome,mat:perfil.mat,areas:perfil.areas,disciplinas:perfil.disciplinas,em:Date.now()}); }catch(e){ return false; } } return true; },refresh:function(){ if($("eb-panel").style.display==="flex") renderSheet(); }};
 
   window.EscolaAPI.sair=async function(apagar){
     var p0=perfil; if(!p0) return;
@@ -4502,12 +4502,12 @@ window.__loadFirebase=function(){
     var s=$("eb-sheet");
     var esc0=perfil.__escolaNome||perfil.cod;
     var head='<div class="eb-row"><div><div class="eb-tt" style="margin:0">'+esc(esc0)+'</div>'
-      +'<div class="eb-muted">'+esc(perfil.nome)+(perfil.__adm?'':' · '+esc((perfil.areas||[]).join(", ")))+((perfil.disciplinas&&perfil.disciplinas.length)?' · '+esc(perfil.disciplinas.join(", ")):'')
+      +'<div class="eb-muted">'+esc(perfil.nome)+' · '+esc((perfil.areas||[]).join(", "))+((perfil.disciplinas&&perfil.disciplinas.length)?' · '+esc(perfil.disciplinas.join(", ")):'')
       +(B.admin?' · <span class="eb-pill">Admin</span>':'')
       +(B.mode!=="cloud"?' · <span class="eb-pill" style="background:#FBF0DC;color:#8a5a12">modo local</span>':'')
       +'</div></div><button class="eb-x" id="eb-close" aria-label="Fechar">×</button></div>';
     var tabs='<div class="eb-tabs">'
-      +tabBtn("turmas","Turmas")+tabBtn("gabaritos","Gabaritos")+tabBtn("nucleos","Núcleos")+tabBtn("boletim","Boletim")+(perfil.__adm?"":tabBtn("envio","Envio"))
+      +tabBtn("turmas","Turmas")+tabBtn("gabaritos","Gabaritos")+tabBtn("nucleos","Núcleos")+tabBtn("boletim","Boletim")+tabBtn("envio","Envio")
       +'</div>';
     s.innerHTML=head+tabs+'<div id="eb-body"></div>';
     $("eb-close").onclick=closePanel;
@@ -4714,16 +4714,7 @@ window.__loadFirebase=function(){
       +'<div class="eb-muted">O boletim consolidado por área (somando os núcleos) entra na próxima etapa. As notas continuam no seu aparelho — por enquanto, você tem <b>'+res.length+'</b> correção(ões) salva(s) localmente. Nada disso é enviado para a nuvem.</div></div>';
   }
 
-  async function entrarAdm(){
-    /* administrador master: abre o painel da escola sem cadastro de professor */
-    var cod=""; try{ cod=(readLS("mestre_cod",null)||"").toString().toUpperCase(); }catch(e){}
-    if(!cod){ cod=(window.prompt("Código da escola (ex.: AUZ-2026):")||"").trim().toUpperCase(); if(!cod) return false; writeLS("mestre_cod",cod); }
-    perfil={nome:"Administrador",mat:"",cod:cod,areas:[],disciplinas:[],__adm:true};
-    try{ if(!B.ready) await B.init(); }catch(e){}
-    try{ var e0=await B.escola(cod); if(e0&&e0.nome) perfil.__escolaNome=e0.nome; }catch(e){}
-    subscribeAll(); return true;
-  }
-  async function openPanel(){ if(!perfil&&isMaster()){ if(await entrarAdm()){ renderSheet(); $("eb-panel").style.display="flex"; return; } } if(!perfil){ $("eb-gate").style.display="flex"; $("eb-step-login").style.display="block"; $("eb-step-area").style.display="none"; return; } renderSheet(); $("eb-panel").style.display="flex"; }
+  function openPanel(){ if(!perfil){ $("eb-gate").style.display="flex"; $("eb-step-login").style.display="block"; $("eb-step-area").style.display="none"; return; } renderSheet(); $("eb-panel").style.display="flex"; }
   function closePanel(){ $("eb-panel").style.display="none"; }
   $("eb-fab").onclick=openPanel;
   $("eb-skip").onclick=function(){ showApp(); };
