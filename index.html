@@ -949,7 +949,7 @@ tr.me td{font-weight:700}
     </div>
   </section>
 
-  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 1dez-nomes2</span></div>
+  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 2dez-coordenadores</span></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -4240,6 +4240,7 @@ window.__loadFirebase=function(){
 .eb-btn:disabled{opacity:.5;cursor:default}
 .eb-err{color:#E23D4B;font:400 13px system-ui,sans-serif;margin-top:10px;min-height:0}
 .eb-note{font:400 12px/1.5 system-ui,sans-serif;color:var(--muted,#5B6472);margin-top:14px}
+#eb-fab.eb-novo::after{content:"";position:absolute;top:-3px;right:-3px;width:12px;height:12px;border-radius:50%;background:#E23D4B;border:2px solid #fff}
 #eb-fab{position:fixed;right:14px;bottom:14px;z-index:9000;background:#0F6E56;color:#fff;border:none;border-radius:999px;padding:11px 16px;font:600 13px system-ui,sans-serif;box-shadow:0 6px 18px rgba(15,110,86,.35);cursor:pointer;display:none}
 #eb-panel{position:fixed;inset:0;z-index:9500;background:rgba(10,14,20,.45);display:none;align-items:flex-end;justify-content:center}
 #eb-panel .eb-sheet{background:var(--bg,#F5F7FA);width:100%;max-width:620px;max-height:88vh;overflow:auto;border-radius:16px 16px 0 0;padding:18px}
@@ -4369,7 +4370,7 @@ window.__loadFirebase=function(){
       return {nome:cod};
     },
     subProfs:function(cod,cb){
-      if(this.mode==="cloud"){try{return this.db.collection(this.base(cod)+"/professores").onSnapshot(function(q){cb(q.docs.map(function(d){return d.data();}));},function(){});}catch(e){}}
+      if(this.mode==="cloud"){try{return this.db.collection(this.base(cod)+"/professores").onSnapshot(function(q){cb(q.docs.map(function(d){var o=d.data()||{};o.uid=d.id;return o;}));},function(){});}catch(e){}}
       var me=readLS(LK_PERFIL,null); cb(me?[{nome:me.nome,mat:me.mat,areas:me.areas}]:[]); return function(){};
     },
     turmasRef:function(cod){return this.db.doc(this.base(cod)+"/compartilhado/turmas");},
@@ -4386,6 +4387,27 @@ window.__loadFirebase=function(){
       if(this.mode==="cloud"){try{return this.db.collection(this.base(cod)+"/gabaritos").onSnapshot(function(q){cb(q.docs.map(function(d){var o=d.data()||{};o.__id=d.id;return o;}));},function(){});}catch(e){}}
       cb(readLS("escola_gab_local",[])); return function(){};
     },
+    subCoords:function(cod,cb){
+      if(this.mode==="cloud"){try{return this.db.collection(this.base(cod)+"/coordenadores").onSnapshot(function(q){cb(q.docs.map(function(d){var o=d.data()||{};o.uid=d.id;return o;}));},function(){});}catch(e){}}
+      cb(readLS("escola_coords_local",[])); return function(){};
+    },
+    subMeuCoord:function(cod,uid,cb){
+      if(this.mode==="cloud"){try{return this.db.doc(this.base(cod)+"/coordenadores/"+uid).onSnapshot(function(d){var o=d.exists?(d.data()||{}):null;cb(o&&o.areas?o.areas:[]);},function(){});}catch(e){}}
+      cb([]); return function(){};
+    },
+    setCoordenador:async function(cod,area,uid,nome,atuais){
+      /* uma área tem um coordenador; um professor pode coordenar mais de uma área */
+      var self=this, lista=(atuais||[]).map(function(c){ return {uid:c.uid,nome:c.nome||"",areas:(c.areas||[]).slice()}; });
+      function get(u){ for(var i=0;i<lista.length;i++){ if(lista[i].uid===u) return lista[i]; } return null; }
+      lista.forEach(function(c){ if(c.uid!==uid){ var k=c.areas.indexOf(area); if(k>=0) c.areas.splice(k,1); } });
+      if(uid){ var c0=get(uid); if(!c0){ c0={uid:uid,nome:nome||"",areas:[]}; lista.push(c0); } if(c0.areas.indexOf(area)<0) c0.areas.push(area); c0.nome=nome||c0.nome; }
+      if(this.mode!=="cloud"){ writeLS("escola_coords_local",lista.filter(function(c){ return c.areas.length; })); return true; }
+      try{
+        for(var i=0;i<lista.length;i++){ var c=lista[i], ref=self.db.doc(self.base(cod)+"/coordenadores/"+c.uid);
+          if(c.areas.length) await ref.set({nome:c.nome,areas:c.areas,em:Date.now()}); else await ref.delete(); }
+        return true;
+      }catch(e){ return false; }
+    },
     publicarGab:async function(cod,g){
       var id="g"+Date.now()+Math.floor(Math.random()*1000);
       if(this.mode==="cloud"){try{await this.db.doc(this.base(cod)+"/gabaritos/"+id).set(g);return true;}catch(e){return false;}}
@@ -4394,8 +4416,8 @@ window.__loadFirebase=function(){
   };
 
   /* ---------- Estado do shell ---------- */
-  var perfil=null, selAreas=[], profs=[], turmasDoc=null, gabs=[], tab="turmas", unsub=[];
-  function stop(){unsub.forEach(function(u){try{u();}catch(e){}});unsub=[];}
+  var perfil=null, selAreas=[], profs=[], turmasDoc=null, gabs=[], tab="turmas", unsub=[], coords=[], coordAreas=[], coordUn=[];
+  function stop(){unsub.forEach(function(u){try{u();}catch(e){}});unsub=[];coordParar();}
   window.EscolaAPI={B:B,DISC:DISC,perfil:function(){return perfil;},salvarDisciplinas:async function(list){ if(!perfil) return false; perfil.disciplinas=list.slice(); await B.setPerfil(perfil); if(B.mode==="cloud"){ try{ await B.db.doc(B.base(perfil.cod)+"/professores/"+B.uid).set({nome:perfil.nome,mat:perfil.mat,areas:perfil.areas,disciplinas:perfil.disciplinas,em:Date.now()}); }catch(e){ return false; } } return true; },refresh:function(){ if($("eb-panel").style.display==="flex") renderSheet(); }};
 
   window.EscolaAPI.sair=async function(apagar){
@@ -4446,7 +4468,9 @@ window.__loadFirebase=function(){
     stop();
     unsub.push(B.subProfs(perfil.cod,function(list){profs=list||[];if($("eb-panel").style.display==="flex"&&tab==="nucleos")renderSheet();}));
     unsub.push(B.subTurmas(perfil.cod,function(d){turmasDoc=d;try{ autoMesclar(d); }catch(e){}if($("eb-panel").style.display==="flex"&&tab==="turmas")renderSheet();}));
-    unsub.push(B.subGab(perfil.cod,function(list){gabs=list||[];if($("eb-panel").style.display==="flex"&&tab==="gabaritos")renderSheet();}));
+    if(isMaster()) unsub.push(B.subCoords(perfil.cod,function(l){coords=l||[];if($("eb-panel").style.display==="flex"&&tab==="nucleos")renderSheet();}));
+    else if(B.mode==="cloud"&&B.uid) unsub.push(B.subMeuCoord(perfil.cod,B.uid,function(a){coordAreas=a||[];coordRestart();if($("eb-panel").style.display==="flex"&&tab==="nucleos")renderSheet();}));
+    unsub.push(B.subGab(perfil.cod,function(list){gabs=list||[];avisarGab();if($("eb-panel").style.display==="flex"&&tab==="gabaritos")renderSheet();}));
   }
 
   $("eb-next").onclick=function(){
@@ -4491,7 +4515,7 @@ window.__loadFirebase=function(){
     var body=$("eb-body");
     if(tab==="turmas") body.innerHTML=viewTurmas(), bindTurmas();
     else if(tab==="gabaritos") body.innerHTML=viewGab(), bindGab();
-    else if(tab==="nucleos") body.innerHTML=viewNucleos();
+    else if(tab==="nucleos") body.innerHTML=viewNucleos(), bindNucleos();
     else if(tab==="envio"){ body.innerHTML=window.EscSync?EscSync.view():""; if(window.EscSync) EscSync.bind(); }
     else body.innerHTML=viewBoletim();
   }
@@ -4524,6 +4548,40 @@ window.__loadFirebase=function(){
     return h;
   }
   var ltAsk=null;
+  /* coordenador de área: recebe as correções da(s) sua(s) área(s) */
+  function coordParar(){ coordUn.forEach(function(u){ try{u();}catch(e){} }); coordUn=[]; }
+  function coordApply(q){
+    var ch=(q.docChanges&&typeof q.docChanges==="function")?q.docChanges():null, mud=false;
+    var its=ch?ch.map(function(c){ return {t:c.type,d:c.doc}; }):q.docs.map(function(d){ return {t:"added",d:d}; });
+    its.forEach(function(it){
+      var d=it.d.data()||{}, lid="e_"+it.d.id, idx=-1, k;
+      for(k=0;k<store.res.length;k++){ if(store.res[k].id===lid){ idx=k; break; } }
+      if(it.t==="removed"){ if(idx>=0){ store.res.splice(idx,1); mud=true; } return; }
+      if(d.por&&B.uid&&d.por===B.uid) return;
+      var o=JSON.parse(JSON.stringify(d)); delete o.por; delete o.areas_prof; delete o.em; delete o.rid;
+      o.id=lid; o.escDoc=it.d.id; o.fromEsc=true; o.mod="ext"; o.from=d.prof||"colega"; o.modLabel=d.modLabel||"Prova de colega";
+      if(idx>=0) store.res[idx]=o; else store.res.push(o); mud=true;
+    });
+    if(mud){ try{ saveRes(); }catch(e){} try{ updateResCount(); }catch(e){} try{ renderResults(); }catch(e){} }
+  }
+  function coordRestart(){
+    coordParar();
+    var antes=store.res.length;
+    store.res=store.res.filter(function(r){ return !r.fromEsc||coordAreas.indexOf(r.area)>=0; });
+    if(store.res.length!==antes){ try{ saveRes(); }catch(e){} try{ updateResCount(); }catch(e){} }
+    if(!coordAreas.length||!perfil||B.mode!=="cloud") return;
+    coordAreas.forEach(function(a){ try{ coordUn.push(B.db.collection(B.base(perfil.cod)+"/resultados").where("area","==",a).onSnapshot(coordApply,function(){})); }catch(e){} });
+  }
+  /* gabarito novo da escola: bolinha no botão Escola + aviso, e marca NOVO na lista */
+  function gabMax(){ var m=0; gabs.forEach(function(g){ if((g.em||0)>m) m=g.em||0; }); return m; }
+  function gabNovos(){ var v=readLS("esc_gab_visto",null); if(v===null) return []; return gabs.filter(function(g){ return (g.em||0)>v&&(!B.uid||g.por!==B.uid); }); }
+  function avisarGab(){
+    if(readLS("esc_gab_visto",null)===null){ if(gabs.length) writeLS("esc_gab_visto",gabMax()); return; }
+    var nv=gabNovos(), f=$("eb-fab"); if(f) f.classList.toggle("eb-novo",nv.length>0);
+    if(nv.length){ var u=nv.slice().sort(function(a,b){ return (b.em||0)-(a.em||0); })[0];
+      if(readLS("esc_gab_avisado",0)<(u.em||0)){ writeLS("esc_gab_avisado",u.em||0); try{ if(typeof toast==="function") toast("Gabarito novo da escola: "+(u.titulo||"Gabarito")+". Abra Escola → Gabaritos e toque em Aplicar."); }catch(e){} } }
+  }
+  function gabVisto(){ if(gabs.length) writeLS("esc_gab_visto",gabMax()); var f=$("eb-fab"); if(f) f.classList.remove("eb-novo"); }
   /* turmas do administrador entram sozinhas nos apps dos professores (soma e atualiza; nada some) */
   function normNome(x){ return String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim().toLowerCase(); }
   function autoMesclar(d,force){
@@ -4585,10 +4643,12 @@ window.__loadFirebase=function(){
 
   function viewGab(){
     var minha=perfil.areas&&perfil.areas[0]?perfil.areas[0]:"—";
+    var novosIds={}; gabNovos().forEach(function(g,k){ novosIds[g.__id||k]=1; });
+    setTimeout(gabVisto,1500);
     var h='<div class="eb-card2"><div class="eb-tt">Gabaritos compartilhados</div>';
     if(gabs.length){
       gabs.slice().sort(function(a,b){return (b.em||0)-(a.em||0);}).forEach(function(g,i){
-        h+='<div class="eb-item"><span>'+esc(g.titulo||"Gabarito")+' <span class="eb-muted">· '+esc(g.nucleo||"")+' · '+esc(g.nome||"")+'</span></span>'
+        h+='<div class="eb-item"><span>'+(novosIds[g.__id||i]?'<b style="color:#E23D4B;font-size:11px">NOVO</b> ':'')+esc(g.titulo||"Gabarito")+' <span class="eb-muted">· '+esc(g.nucleo||"")+' · '+esc(g.nome||"")+'</span></span>'
           +'<button class="eb-mini" data-ap="'+i+'">Aplicar</button></div>';
       });
     } else h+='<div class="eb-muted">Nenhum gabarito publicado no ambiente ainda.</div>';
@@ -4616,11 +4676,31 @@ window.__loadFirebase=function(){
     };
   }
 
+  function coordDe(a){ for(var i=0;i<coords.length;i++){ if((coords[i].areas||[]).indexOf(a)>=0) return coords[i]; } return null; }
+  function bindNucleos(){
+    Array.prototype.forEach.call(document.querySelectorAll("#eb-body .eb-coord"),function(sel){
+      sel.onchange=async function(){
+        var a=sel.getAttribute("data-a"), u=sel.value, nome="";
+        profs.forEach(function(p){ if(p.uid===u) nome=p.nome||""; });
+        sel.disabled=true;
+        var ok=await B.setCoordenador(perfil.cod,a,u,nome,coords);
+        sel.disabled=false;
+        try{ toast(ok?(u?"Coordenador definido: "+nome:"Coordenador removido"):"Não foi possível salvar (verifique as regras do Firebase)"); }catch(e){}
+        if(B.mode!=="cloud"){ coords=readLS("escola_coords_local",[]); renderSheet(); }
+      };
+    });
+  }
   function viewNucleos(){
     var h="";
+    if(!isMaster()&&coordAreas.length) h+='<div class="eb-card2"><div class="eb-muted">Você é <b>coordenador</b> de: <b>'+esc(coordAreas.join(", "))+'</b>. As correções dos colegas dessa área aparecem em <b>Por período</b> e no <b>Painel</b>.</div></div>';
     AREAS.forEach(function(a){
       var membros=nucleoDeProfs(a);
       h+='<div class="eb-card2"><div class="eb-row" style="margin:0"><div class="eb-tt" style="margin:0">'+esc(a)+'</div><span class="eb-muted">'+membros.length+' professor(es)</span></div>';
+      if(isMaster()){
+        var cd=coordDe(a), op='<option value="">— ninguém —</option>', ordem=profs.filter(function(p){return p.uid;}).sort(function(x,y){ var ax=(x.areas||[]).indexOf(a)>=0?0:1, ay=(y.areas||[]).indexOf(a)>=0?0:1; return ax-ay||String(x.nome||"").localeCompare(String(y.nome||"")); });
+        ordem.forEach(function(p){ op+='<option value="'+esc(p.uid)+'"'+(cd&&cd.uid===p.uid?" selected":"")+'>'+esc(p.nome||"—")+((p.areas||[]).indexOf(a)>=0?"":" (outra área)")+'</option>'; });
+        h+='<label class="fld" style="margin:8px 0 4px"><span>Coordenador de área</span><select class="fldsel eb-coord" data-a="'+esc(a)+'">'+op+'</select></label>';
+      }
       if(membros.length) membros.forEach(function(m){h+='<div class="eb-item"><span>'+esc(m.nome||"—")+((m.disciplinas&&m.disciplinas.length)?' <span class="eb-muted">· '+esc(m.disciplinas.join(", "))+'</span>':'')+'</span><span class="eb-muted">'+esc(m.mat||"")+'</span></div>';});
       else h+='<div class="eb-muted" style="margin-top:6px">Ninguém neste núcleo ainda.</div>';
       h+='</div>';
@@ -4670,7 +4750,7 @@ var st={busy:false,err:null,t:null};
 function meta(){ var m=lsGet(LKS,{ids:[]}); if(!Array.isArray(m.ids)) m.ids=[]; return m; }
 function payload(r,c){
   var o=JSON.parse(JSON.stringify(r));
-  o.rid=String(r.id); o.por=c.B.uid; o.prof=c.p.nome||""; o.areas_prof=c.p.areas||[]; o.disciplinas=c.p.disciplinas||[]; o.em=Date.now();
+  o.rid=String(r.id); o.por=c.B.uid; o.prof=c.p.nome||""; o.areas_prof=c.p.areas||[]; o.area=(c.p.areas||[])[0]||""; o.disciplinas=c.p.disciplinas||[]; o.em=Date.now();
   try{ o.periodo=(window.__perDe?window.__perDe(r):r.periodo)||""; }catch(e){}
   try{ o.modLabel=(window.__modLabel?window.__modLabel(r):r.modLabel)||""; }catch(e){}
   return o;
@@ -4818,19 +4898,34 @@ function abrirGerenciar(){
 }
 
 /* ---- visão Por período ---- */
-var vP={per:null,tur:""};
+function areasPres(){ var m={}; store.res.forEach(function(r){ if(r.fromEsc&&r.area) m[r.area]=1; }); return Object.keys(m).sort(); }
+function areaSel(id,minw){ var a=areasPres(); if(a.length<2) return ""; return '<label class="fld" style="margin:0;flex:1;min-width:'+minw+'px"><span>Área</span><select id="'+id+'" class="fldsel"><option value="">Todas</option>'+a.map(function(x){ return '<option>'+esc(x)+'</option>'; }).join('')+'</select></label>'; }
+var vP={per:null,tur:"",area:""};
 function mountVisao(){
   var seg=$("#notasSeg"); if(!seg||$("#periodoBody")) return;
   var btn=document.createElement("button"); btn.className="segbtn"; btn.dataset.view="periodo"; btn.textContent="Por período"; btn.type="button"; seg.appendChild(btn);
   var body=document.createElement("div"); body.id="periodoBody"; body.className="hidden"; var ab=$("#analiseBody"); ab.parentNode.insertBefore(body,ab.nextSibling);
   btn.onclick=function(){ Array.prototype.forEach.call(document.querySelectorAll("#notasSeg .segbtn"),function(x){ x.classList.toggle("on",x===btn); }); entrar(); };
   var orig=window.renderNotasView;
-  window.renderNotasView=function(){ sair(); return orig.apply(this,arguments); };
+  window.renderNotasView=function(){ sair(); var rr=orig.apply(this,arguments); try{ avisoColegas(); }catch(e){} return rr; };
   /* renderResults também é chamado direto (ex.: ao apagar): se a visão por período está aberta, redesenha */
   var origRR=window.renderResults; window.renderResults=function(){ var r=origRR.apply(this,arguments); if(!body.classList.contains("hidden")) draw(); return r; };
 }
 function lbl(){ return $("#filtroNotas")&&$("#filtroNotas").closest("label"); }
+function avisoColegas(){
+  var rb=$("#resultsBody"); if(!rb) return;
+  var el=$("#colegasAviso");
+  if(!el){ el=document.createElement("div"); el.id="colegasAviso"; rb.parentNode.insertBefore(el,rb); }
+  var n=store.res.filter(function(r){ return r.fromEsc; }).length;
+  if(!n){ el.style.display="none"; el.innerHTML=""; return; }
+  var profs={}; store.res.forEach(function(r){ if(r.fromEsc&&r.prof) profs[r.prof]=1; }); var np=Object.keys(profs).length;
+  el.style.display="";
+  el.innerHTML='<div class="card" style="padding:12px 14px;border-color:var(--primary,#0F6E56);background:var(--primary-soft,#E1F5EE)"><div style="font-size:13.5px;line-height:1.45"><b>'+n+' correç'+(n!==1?'ões':'ão')+' de colegas</b>'+(np?' ('+np+' professor'+(np!==1?'es':'')+')':'')+' não aparece'+(n!==1?'m':'')+' nesta lista, que mostra só as suas. Veja em <b>Por período</b> ou no <b>Painel</b>.</div><div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn" data-av="Por período" style="padding:6px 12px;font-size:13px">Ver por período</button><button class="btn" data-av="Painel" style="padding:6px 12px;font-size:13px">Ver no Painel</button></div></div>';
+  Array.prototype.forEach.call(el.querySelectorAll("[data-av]"),function(b){ b.onclick=function(){ var alvo=b.getAttribute("data-av"); Array.prototype.forEach.call(document.querySelectorAll("#notasSeg .segbtn"),function(x){ if(x.textContent.trim()===alvo) x.click(); }); }; });
+}
+function esconderAviso(){ var e=$("#colegasAviso"); if(e) e.style.display="none"; }
 function entrar(){
+  esconderAviso();
   var pbx=$("#painelBody"); if(pbx) pbx.classList.add("hidden");
   $("#resultsBody").classList.add("hidden"); $("#analiseBody").classList.add("hidden"); $("#periodoBody").classList.remove("hidden");
   var l=lbl(); if(l) l.style.display="none";
@@ -4848,6 +4943,7 @@ function filtrar(){
     var p=perDe(r);
     if(vP.per==="semper"){ if(p) return false; } else if(vP.per&&vP.per!=="all"){ if(p!==vP.per) return false; }
     if(vP.tur==="__none__"){ if(r.turma) return false; } else if(vP.tur){ if(r.turma!==vP.tur) return false; }
+    if(vP.area&&r.area!==vP.area) return false;
     return true;
   });
 }
@@ -4856,6 +4952,7 @@ function draw(){
   var temTurma={}; store.res.forEach(function(r){ temTurma[r.turma||"__none__"]=1; });
   var h='<div class="card" style="padding:12px"><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="fld" style="margin:0;flex:1;min-width:140px"><span>Período</span><select id="pvPer" class="fldsel"><option value="all">Todos</option>'
    +PER.map(function(p){ return '<option value="'+p+'">'+p+'º período</option>'; }).join('')+'<option value="semper">Sem período</option></select></label>'
+   +areaSel('pvArea',140)
    +'<label class="fld" style="margin:0;flex:1;min-width:140px"><span>Turma</span><select id="pvTur" class="fldsel"><option value="">Todas as turmas</option>'
    +TURMAS.filter(function(t){ return temTurma[t[0]]; }).map(function(t){ return '<option value="'+t[0]+'">'+esc(t[1])+'</option>'; }).join('')+(temTurma.__none__?'<option value="__none__">Sem turma</option>':'')+'</select></label></div>';
   var list=filtrar(), ord={}; TURMAS.forEach(function(t,i){ ord[t[0]]=i; });
@@ -4882,6 +4979,7 @@ function draw(){
   body.innerHTML=h;
   var sp=$("#pvPer"); sp.value=(vP.per===""||vP.per==null)?"all":vP.per; sp.onchange=function(){ vP.per=sp.value; draw(); };
   var st=$("#pvTur"); st.value=vP.tur; st.onchange=function(){ vP.tur=st.value; draw(); };
+  var sa=$("#pvArea"); if(sa){ sa.value=vP.area; sa.onchange=function(){ vP.area=sa.value; draw(); }; }
   Array.prototype.forEach.call(body.querySelectorAll("[data-per]"),function(s){ s.onchange=function(){
     var r=store.res.find(function(x){ return String(x.id)===String(s.getAttribute("data-per")); }); if(!r) return;
     r.periodo=s.value; saveRes(); try{ if(r.fromEsc){ if(window.MestreAPI&&MestreAPI.escEditar) MestreAPI.escEditar(r); } else { if(window.MestreAPI&&MestreAPI.resEditado) MestreAPI.resEditado([r.id]); if(window.EscSync) EscSync.edit([r.id]); } }catch(e){} draw(); }; });
@@ -4904,16 +5002,16 @@ function draw(){
       var out=[]; for(var i=0;i<n;i++){ out.push(String(a[i]||((r.mod==="m1"||!r.mod)&&kd[i])||("Disciplina "+(i+1)))); } return out;
     }
     var nomes=[]; list.forEach(function(r){ discNomes(r).forEach(function(x){ if(nomes.indexOf(x)<0) nomes.push(x); }); });
-    var rows=[["Aluno","Turma","Prova","Corrigido por","Período","Acertos (total)"].concat(nomes.map(function(x){ return "Acertos · "+x; }),["Total de questões","Nota (0–10)"])];
+    var rows=[["Aluno","Turma","Prova","Corrigido por","Área","Período","Acertos (total)"].concat(nomes.map(function(x){ return "Acertos · "+x; }),["Total de questões","Nota (0–10)"])];
     list.forEach(function(r){ var p=perDe(r), dn=discNomes(r), pc=nomes.map(function(x){ var i=dn.indexOf(x); return (i>=0&&r.per&&r.per[i]!=null)?r.per[i]:""; });
-      rows.push([r.name||r.aluno||"",r.turmaNome||r.turma||"",modLabel(r),r.prof||"",p?p+"º":"",r.total].concat(pc,[r.nq||"",nota10(r)])); });
+      rows.push([r.name||r.aluno||"",r.turmaNome||r.turma||"",modLabel(r),r.prof||"",r.area||"",p?p+"º":"",r.total].concat(pc,[r.nq||"",nota10(r)])); });
     var bytes=xlsxBytes("Notas",rows), tag=(vP.per&&vP.per!=="all"&&vP.per!=="semper")?(vP.per+"periodo"):"todos";
     try{ await entregarArquivo(bytes,"notas-"+tag+"-"+new Date().toISOString().slice(0,10)+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"); }catch(e){ toast("Não consegui gerar a planilha."); } };
 }
 
 
 /* ---- Painel de desempenho ---- */
-var vD={per:null,tur:"",prof:"",disc:""};
+var vD={per:null,tur:"",prof:"",disc:"",area:""};
 var LKM="omr_media_aprov";
 function metaAprov(){ var v=parseFloat(String(lsGet(LKM)).replace(",",".")); return isFinite(v)&&v>0?v:6; }
 function profDe(r){ return r.fromEsc?(r.prof||"colega"):"eu"; }
@@ -4932,6 +5030,7 @@ function mountPainel(){
   var origRR=window.renderResults; window.renderResults=function(){ var r=origRR.apply(this,arguments); if(!body.classList.contains("hidden")) drawP(); return r; };
 }
 function entrarP(){
+  esconderAviso();
   ["resultsBody","analiseBody","periodoBody"].forEach(function(i){ var e=document.getElementById(i); if(e) e.classList.add("hidden"); });
   $("#painelBody").classList.remove("hidden");
   var l=$("#filtroNotas")&&$("#filtroNotas").closest("label"); if(l) l.style.display="none";
@@ -4951,6 +5050,7 @@ function passa(r,ignoraPer){
   if(!ignoraPer){ if(vD.per==="semper"){ if(p) return false; } else if(vD.per&&vD.per!=="all"){ if(p!==vD.per) return false; } }
   if(vD.tur&&r.turma!==vD.tur) return false;
   if(vD.prof&&profDe(r)!==vD.prof) return false;
+  if(vD.area&&r.area!==vD.area) return false;
   return true;
 }
 function barra(rot,val,pct,warn,extra){ return '<div style="display:flex;align-items:center;gap:8px;margin:5px 0;font-size:12px"><span style="width:70px;flex:none;color:var(--text-secondary)">'+esc(rot)+'</span><span style="flex:1;display:block"><i style="display:block;height:14px;width:'+Math.max(2,Math.round(pct))+'%;border-radius:0 4px 4px 0;background:'+(warn?'#eb6834':'#2a78d6')+'"></i></span><span style="min-width:34px;text-align:right;color:var(--text-primary)">'+val+'</span>'+(extra||'')+'</div>'; }
@@ -4963,6 +5063,7 @@ function drawP(){
   var n=alunos.length, mg=mediaDe(alunos.map(function(a){ return a.media; })), ok=alunos.filter(function(a){ return a.media>=meta; }).length, baixo=alunos.filter(function(a){ return a.media<meta; });
   var h='<div class="card" style="padding:12px"><div style="display:flex;gap:8px;flex-wrap:wrap">'
    +'<label class="fld" style="margin:0;flex:1;min-width:120px"><span>Período</span><select id="pnPer" class="fldsel"><option value="all">Todos</option>'+PER.map(function(x){ return '<option value="'+x+'">'+x+'º período</option>'; }).join('')+'<option value="semper">Sem período</option></select></label>'
+   +areaSel('pnArea',120)
    +'<label class="fld" style="margin:0;flex:1;min-width:120px"><span>Turma</span><select id="pnTur" class="fldsel"><option value="">Todas</option>'+TURMAS.filter(function(t){ return turs[t[0]]; }).map(function(t){ return '<option value="'+t[0]+'">'+esc(t[1])+'</option>'; }).join('')+'</select></label>'
    +'<label class="fld" style="margin:0;flex:1;min-width:120px"><span>Professor</span><select id="pnProf" class="fldsel"><option value="">Todos</option>'+Object.keys(profs).sort().map(function(x){ return '<option value="'+esc(x)+'">'+(x==="eu"?"Eu":esc(x))+(profD[x]?" · "+esc(profD[x]):"")+'</option>'; }).join('')+'</select></label>'
    +'<label class="fld" style="margin:0;width:110px"><span>Média de aprovação</span><input id="pnMeta" type="text" style="width:100%;min-width:0" inputmode="decimal" value="'+String(meta).replace(".",",")+'"></label></div></div>';
@@ -4988,6 +5089,7 @@ function drawP(){
 function bindP(){
   var s=$("#pnPer"); if(s){ s.value=(vD.per===""||vD.per==null)?"all":vD.per; s.onchange=function(){ vD.per=s.value; drawP(); }; }
   var t=$("#pnTur"); if(t){ t.value=vD.tur; t.onchange=function(){ vD.tur=t.value; drawP(); }; }
+  var pa=$("#pnArea"); if(pa){ pa.value=vD.area; pa.onchange=function(){ vD.area=pa.value; drawP(); }; }
   var p=$("#pnProf"); if(p){ p.value=vD.prof; p.onchange=function(){ vD.prof=p.value; drawP(); }; }
   var m=$("#pnMeta"); if(m) m.onchange=function(){ var v=parseFloat(String(m.value).replace(",",".")); if(isFinite(v)&&v>0&&v<=10){ lsSet(LKM,String(v)); } drawP(); };
 }
@@ -5483,6 +5585,7 @@ function escApply(q){
       var d=it.d.data()||{}, lid="e_"+it.d.id, idx=-1, k;
       for(k=0;k<store.res.length;k++){ if(store.res[k].id===lid){ idx=k; break; } }
       if(it.t==="removed"){ if(idx>=0){ store.res.splice(idx,1); changed=true; } return; }
+      if(!d.area&&d.areas_prof&&d.areas_prof[0]&&it.t!=="removed"){ try{ var cd=M.escCodAtivo||escCod(); if(cd) MC.db.doc("escolas/"+cd+"/resultados/"+it.d.id).update({area:d.areas_prof[0]}); }catch(e){} d.area=d.areas_prof[0]; }
       var o=JSON.parse(JSON.stringify(d)); delete o.por; delete o.areas_prof; delete o.em; delete o.rid;
       o.id=lid; o.escDoc=it.d.id; o.fromEsc=true; o.mod="ext"; o.from=d.prof||"colega"; o.modLabel=d.modLabel||"Prova de colega";
       if(idx>=0) store.res[idx]=o; else store.res.push(o);
