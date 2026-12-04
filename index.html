@@ -949,7 +949,7 @@ tr.me td{font-weight:700}
     </div>
   </section>
 
-  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 2dez-coordenadores</span></div>
+  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 3dez-acompanhar</span></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -1840,12 +1840,50 @@ $("#shootBtn").onclick=()=>fileEl.click();
 $("#reshootBtn").onclick=()=>fileEl.click();
 fileEl.onchange=async e=>{ const f=e.target.files[0]; e.target.value=""; if(f) await handleShot(f,false); };
 
+/* ---- giro automático (celular na horizontal / cartão de lado) ---- */
+function girarWork(work,deg){
+  const w=work.w,h=work.h, cv=document.createElement("canvas");
+  const swap=(deg===90||deg===270); cv.width=swap?h:w; cv.height=swap?w:h;
+  const ctx=cv.getContext("2d",{willReadFrequently:true});
+  ctx.translate(cv.width/2,cv.height/2); ctx.rotate(deg*Math.PI/180); ctx.drawImage(work.cv,-w/2,-h/2);
+  return {cv,ctx,w:cv.width,h:cv.height,data:ctx.getImageData(0,0,cv.width,cv.height)};
+}
+function quadPaisagem(c){
+  if(!c) return false; const d=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+  const wS=(d(c[0],c[1])+d(c[3],c[2]))/2, hS=(d(c[0],c[3])+d(c[1],c[2]))/2; return wS>hS*1.05;
+}
+function pontuarLeitura(gray,corners){
+  if(!corners) return -1;
+  try{ const H=solveH(corners); const r=mRead(gray,H,store.sens); return r&&r.answers?r.answers.filter(function(x){return x!=null;}).length:0; }catch(e){ return -1; }
+}
+async function autoGirar(work,gray,corners){
+  const s0=pontuarLeitura(gray,corners);
+  const nq=(typeof mNQ==='function'?mNQ():0)||40, deitado=corners&&quadPaisagem(corners);
+  if(deitado&&s0>=Math.round(nq*0.9)) return null;             // leitura normal completa: não mexe
+  let best=null, bestS=s0;
+  const tent=deitado?[180]:[90,270,180], margem180=Math.max(5,Math.round(nq*0.25));
+  for(const deg of tent){
+    const w2=girarWork(work,deg), g2=toGray(w2.data), c2=mDetect(g2);
+    if(!c2) continue;
+    if(deg!==180&&!quadPaisagem(c2)&&quadPaisagem(corners)) continue;
+    const sc=pontuarLeitura(g2,c2);
+    const bonus=(deg!==180&&quadPaisagem(c2)&&!(corners&&quadPaisagem(corners)))?1:0;   // desempate: prefere quadro deitado
+    if(sc+bonus>bestS+(deg===180?margem180:0)){ bestS=sc+bonus; best={work:w2,gray:g2,corners:c2}; }
+  }
+  return best;
+}
 async function handleShot(file,isKey){
   showProc(true,"Lendo o cartão…");
   try{
-    const {img,work}=await loadWorkingImage(file);
-    const gray=toGray(work.data);
-    const corners=mDetect(gray);
+    const loaded=await loadWorkingImage(file);
+    const img=loaded.img;
+    let work=loaded.work, gray=toGray(work.data), corners=mDetect(gray);
+    /* Foto "de lado" (celular na horizontal / cartão girado): só tenta girar quando a leitura normal
+       falhou ou o quadro dos cantos saiu em pé; a leitura normal em pé nunca é alterada. */
+    try{
+      const rot=await autoGirar(work,gray,corners);
+      if(rot){ work=rot.work; gray=rot.gray; corners=rot.corners; }
+    }catch(e){}
     CURR={img,work,gray,corners,mode:"auto",read:null,isKey};
     if(!corners){
       showProc(false);
@@ -2100,7 +2138,7 @@ $("#saveBtn").onclick=()=>{
   const turma=$("#stTurma").value, alunoSel=$("#stAluno").value;
   store.res.push(Object.assign({ id:Date.now(), mod:MODELO, name, roll:$("#stRoll").value.trim(),
     turma, turmaNome:(turma&&store.roster[turma]?store.roster[turma].n:""), aluno:alunoSel||"",
-    answers:editAns.slice(), per, total, nq, ts:new Date().toISOString(),
+    answers:editAns.slice(), key:key.slice(), per, total, nq, ts:new Date().toISOString(),
     periodo:(window.getPeriodoSel?getPeriodoSel():""), modLabel:(window.getModLabelAtual?getModLabelAtual():"") }, extra));
   saveRes();
   if(turma && alunoSel){ const dm=doneMap();
@@ -4262,9 +4300,22 @@ window.__loadFirebase=function(){
 <div id="eb-gate" aria-hidden="false" role="dialog" aria-label="Entrar na escola">
   <div class="eb-card">
     <div class="eb-brand"><div class="eb-dot">✓</div><div class="eb-h" style="margin:0">Rectius</div></div>
-    <div id="eb-step-login">
+    <div id="eb-step-entrar">
       <div class="eb-h">Entrar na sua escola</div>
-      <div class="eb-sub">Use seu nome, sua matrícula e o código da escola.</div>
+      <div class="eb-sub">Já fez o cadastro? Entre só com a matrícula e o código da escola.</div>
+      <label class="eb-lbl">Matrícula funcional</label>
+      <input class="eb-in" id="eb-lmat" placeholder="Sua matrícula" inputmode="numeric" autocomplete="username">
+      <label class="eb-lbl">Código da escola</label>
+      <input class="eb-in" id="eb-lcod" placeholder="ex.: AUZ-2026" autocapitalize="characters" style="text-transform:uppercase">
+      <button class="eb-btn" id="eb-login">Entrar</button>
+      <div class="eb-err" id="eb-lerr"></div>
+      <div style="text-align:center;margin-top:12px"><button id="eb-to-reg" type="button" style="background:none;border:none;color:#0F6E56;font:600 13px system-ui,sans-serif;cursor:pointer">Primeiro acesso? Fazer cadastro</button></div>
+      <div style="text-align:center;margin-top:6px"><button id="eb-adm-btn" type="button" style="background:none;border:none;color:var(--muted,#5B6472);font:500 12px system-ui,sans-serif;cursor:pointer;text-decoration:underline">Sou o administrador (entrar com Google)</button></div>
+      <div style="text-align:center;margin-top:6px"><button id="eb-skip2" type="button" style="background:none;border:none;color:#0F6E56;font:600 13px system-ui,sans-serif;cursor:pointer">Continuar sem entrar</button></div>
+    </div>
+    <div id="eb-step-login" style="display:none">
+      <div class="eb-h">Primeiro acesso</div>
+      <div class="eb-sub">Use seu nome, sua matrícula e o código da escola. Só precisa fazer isto uma vez; depois, entre com matrícula e código.</div>
       <label class="eb-lbl">Nome completo</label>
       <input class="eb-in" id="eb-nome" autocomplete="name" placeholder="Seu nome">
       <label class="eb-lbl">Matrícula funcional</label>
@@ -4276,7 +4327,8 @@ window.__loadFirebase=function(){
       <button class="eb-btn" id="eb-next">Continuar</button>
       <div class="eb-err" id="eb-err1"></div>
       <div class="eb-note">Ambiente de teste: os dados ficam restritos a quem tem este link. As notas dos alunos não saem do seu aparelho.</div>
-      <div style="text-align:center;margin-top:10px"><button id="eb-skip" type="button" style="background:none;border:none;color:#0F6E56;font:600 13px system-ui,sans-serif;cursor:pointer">Continuar sem entrar</button></div>
+      <div style="text-align:center;margin-top:10px"><button id="eb-to-login" type="button" style="background:none;border:none;color:#0F6E56;font:600 13px system-ui,sans-serif;cursor:pointer">Já tenho cadastro — entrar</button></div>
+      <div style="text-align:center;margin-top:6px"><button id="eb-skip" type="button" style="background:none;border:none;color:#0F6E56;font:600 13px system-ui,sans-serif;cursor:pointer">Continuar sem entrar</button></div>
     </div>
     <div id="eb-step-area" style="display:none">
       <div class="eb-h">Onde você atua?</div>
@@ -4301,6 +4353,7 @@ window.__loadFirebase=function(){
   var FBCONFIG={apiKey:"AIzaSyC7CYEABKqo0dn42ugSih892H_5bzflGf0",authDomain:"leitor-cartao-7ffea.firebaseapp.com",projectId:"leitor-cartao-7ffea",storageBucket:"leitor-cartao-7ffea.firebasestorage.app",messagingSenderId:"633986653452",appId:"1:633986653452:web:03ca7e3c56497416babd29"};
   var LK_PERFIL="escola_perfil";
   function $(id){return document.getElementById(id);}
+  function normMat(s){return String(s==null?"":s).toLowerCase().replace(/[^a-z0-9]/g,"");}
   function esc(s){var d=document.createElement("div");d.textContent=(s==null?"":String(s));return d.innerHTML;}
   function readLS(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
   function writeLS(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
@@ -4365,6 +4418,18 @@ window.__loadFirebase=function(){
         }catch(e){}
       }
     },
+    acharProf:async function(cod,mat){
+      /* procura, na escola, o cadastro de um professor pela matrícula (ignora pontos/traços/espaços) */
+      if(this.mode!=="cloud") return null;
+      var alvo=normMat(mat); if(!alvo) return null;
+      var q=await this.db.collection(this.base(cod)+"/professores").get(), ach=[];
+      q.docs.forEach(function(d){ var o=d.data()||{}; if(normMat(o.mat)===alvo) ach.push(o); });
+      if(!ach.length) return null;
+      ach.sort(function(a,b){ return (b.em||0)-(a.em||0); });
+      var areas=[], disc=[];
+      ach.forEach(function(o){ (o.areas||[]).forEach(function(x){ if(areas.indexOf(x)<0) areas.push(x); }); (o.disciplinas||[]).forEach(function(x){ if(disc.indexOf(x)<0) disc.push(x); }); });
+      return {nome:ach[0].nome||"",mat:ach[0].mat,cod:cod,areas:(ach[0].areas&&ach[0].areas.length?ach[0].areas.slice():areas),disciplinas:(ach[0].disciplinas&&ach[0].disciplinas.length?ach[0].disciplinas.slice():disc)};
+    },
     escola:async function(cod){
       if(this.mode==="cloud"){try{var s=await this.db.doc(this.base(cod)).get();var dta=s.exists?s.data():null;if(dta&&this.kind==="firebase")this.admin=(dta.criadaPor===this.uid);return dta||{nome:cod};}catch(e){}}
       return {nome:cod};
@@ -4395,12 +4460,13 @@ window.__loadFirebase=function(){
       if(this.mode==="cloud"){try{return this.db.doc(this.base(cod)+"/coordenadores/"+uid).onSnapshot(function(d){var o=d.exists?(d.data()||{}):null;cb(o&&o.areas?o.areas:[]);},function(){});}catch(e){}}
       cb([]); return function(){};
     },
-    setCoordenador:async function(cod,area,uid,nome,atuais){
+    setCoordenador:async function(cod,area,uids,nome,atuais){
       /* uma área tem um coordenador; um professor pode coordenar mais de uma área */
       var self=this, lista=(atuais||[]).map(function(c){ return {uid:c.uid,nome:c.nome||"",areas:(c.areas||[]).slice()}; });
       function get(u){ for(var i=0;i<lista.length;i++){ if(lista[i].uid===u) return lista[i]; } return null; }
-      lista.forEach(function(c){ if(c.uid!==uid){ var k=c.areas.indexOf(area); if(k>=0) c.areas.splice(k,1); } });
-      if(uid){ var c0=get(uid); if(!c0){ c0={uid:uid,nome:nome||"",areas:[]}; lista.push(c0); } if(c0.areas.indexOf(area)<0) c0.areas.push(area); c0.nome=nome||c0.nome; }
+      uids=Array.isArray(uids)?uids:(uids?[uids]:[]);
+      lista.forEach(function(c){ if(uids.indexOf(c.uid)<0){ var k=c.areas.indexOf(area); if(k>=0) c.areas.splice(k,1); } });
+      uids.forEach(function(uid){ var c0=get(uid); if(!c0){ c0={uid:uid,nome:nome||"",areas:[]}; lista.push(c0); } if(c0.areas.indexOf(area)<0) c0.areas.push(area); c0.nome=nome||c0.nome; });
       if(this.mode!=="cloud"){ writeLS("escola_coords_local",lista.filter(function(c){ return c.areas.length; })); return true; }
       try{
         for(var i=0;i<lista.length;i++){ var c=lista[i], ref=self.db.doc(self.base(cod)+"/coordenadores/"+c.uid);
@@ -4418,7 +4484,7 @@ window.__loadFirebase=function(){
   /* ---------- Estado do shell ---------- */
   var perfil=null, selAreas=[], profs=[], turmasDoc=null, gabs=[], tab="turmas", unsub=[], coords=[], coordAreas=[], coordUn=[];
   function stop(){unsub.forEach(function(u){try{u();}catch(e){}});unsub=[];coordParar();}
-  window.EscolaAPI={B:B,DISC:DISC,perfil:function(){return perfil;},salvarDisciplinas:async function(list){ if(!perfil) return false; perfil.disciplinas=list.slice(); await B.setPerfil(perfil); if(B.mode==="cloud"){ try{ await B.db.doc(B.base(perfil.cod)+"/professores/"+B.uid).set({nome:perfil.nome,mat:perfil.mat,areas:perfil.areas,disciplinas:perfil.disciplinas,em:Date.now()}); }catch(e){ return false; } } return true; },refresh:function(){ if($("eb-panel").style.display==="flex") renderSheet(); }};
+  window.EscolaAPI={B:B,DISC:DISC,perfil:function(){return perfil&&!perfil.__adm?perfil:null;},salvarDisciplinas:async function(list){ if(!perfil) return false; perfil.disciplinas=list.slice(); await B.setPerfil(perfil); if(B.mode==="cloud"){ try{ await B.db.doc(B.base(perfil.cod)+"/professores/"+B.uid).set({nome:perfil.nome,mat:perfil.mat,areas:perfil.areas,disciplinas:perfil.disciplinas,em:Date.now()}); }catch(e){ return false; } } return true; },refresh:function(){ if($("eb-panel").style.display==="flex") renderSheet(); }};
 
   window.EscolaAPI.sair=async function(apagar){
     var p0=perfil; if(!p0) return;
@@ -4479,7 +4545,7 @@ window.__loadFirebase=function(){
     if(!nome||!mat||!cod){ e.textContent="Preencha nome, matrícula e código da escola."; return; }
     e.textContent="";
     window._ebPending={nome:nome,mat:mat,cod:cod,nomeEsc:$("eb-nomeesc").value.trim()};
-    $("eb-step-login").style.display="none"; $("eb-step-area").style.display="block";
+    mostrarPasso("area");
   };
   $("eb-enter").onclick=async function(){
     if(selAreas.length===0)return;
@@ -4494,7 +4560,9 @@ window.__loadFirebase=function(){
   };
 
   /* ---------- Painel Ambiente ---------- */
-  function nucleoDeProfs(area){return profs.filter(function(p){return (p.areas||[]).indexOf(area)>=0;});}
+  function chaveProf(p){ var m=normMat(p.mat); return m?("m:"+m):("u:"+p.uid); }
+  function profsUnicos(lista){ var seen={},out=[]; lista.slice().sort(function(a,b){ return (b.em||0)-(a.em||0); }).forEach(function(p){ var k=chaveProf(p); if(!seen[k]){ seen[k]=1; out.push(p); } }); return out; }
+  function nucleoDeProfs(area){return profsUnicos(profs).filter(function(p){return (p.areas||[]).indexOf(area)>=0;});}
   function currentRoster(){return readLS("omr_roster",{})||{};}
   function currentKey(){return readLS("omr_key",null);}
 
@@ -4502,12 +4570,12 @@ window.__loadFirebase=function(){
     var s=$("eb-sheet");
     var esc0=perfil.__escolaNome||perfil.cod;
     var head='<div class="eb-row"><div><div class="eb-tt" style="margin:0">'+esc(esc0)+'</div>'
-      +'<div class="eb-muted">'+esc(perfil.nome)+' · '+esc((perfil.areas||[]).join(", "))+((perfil.disciplinas&&perfil.disciplinas.length)?' · '+esc(perfil.disciplinas.join(", ")):'')
+      +'<div class="eb-muted">'+esc(perfil.nome)+(perfil.__adm?'':' · '+esc((perfil.areas||[]).join(", ")))+((perfil.disciplinas&&perfil.disciplinas.length)?' · '+esc(perfil.disciplinas.join(", ")):'')
       +(B.admin?' · <span class="eb-pill">Admin</span>':'')
       +(B.mode!=="cloud"?' · <span class="eb-pill" style="background:#FBF0DC;color:#8a5a12">modo local</span>':'')
       +'</div></div><button class="eb-x" id="eb-close" aria-label="Fechar">×</button></div>';
     var tabs='<div class="eb-tabs">'
-      +tabBtn("turmas","Turmas")+tabBtn("gabaritos","Gabaritos")+tabBtn("nucleos","Núcleos")+tabBtn("boletim","Boletim")+tabBtn("envio","Envio")
+      +tabBtn("turmas","Turmas")+tabBtn("gabaritos","Gabaritos")+tabBtn("nucleos","Núcleos")+tabBtn("boletim","Boletim")+(perfil.__adm?"":tabBtn("envio","Envio"))
       +'</div>';
     s.innerHTML=head+tabs+'<div id="eb-body"></div>';
     $("eb-close").onclick=closePanel;
@@ -4680,10 +4748,10 @@ window.__loadFirebase=function(){
   function bindNucleos(){
     Array.prototype.forEach.call(document.querySelectorAll("#eb-body .eb-coord"),function(sel){
       sel.onchange=async function(){
-        var a=sel.getAttribute("data-a"), u=sel.value, nome="";
-        profs.forEach(function(p){ if(p.uid===u) nome=p.nome||""; });
+        var a=sel.getAttribute("data-a"), u=sel.value, nome="", uids=[];
+        profs.forEach(function(p){ if(u&&chaveProf(p)===u){ uids.push(p.uid); nome=nome||p.nome||""; } });
         sel.disabled=true;
-        var ok=await B.setCoordenador(perfil.cod,a,u,nome,coords);
+        var ok=await B.setCoordenador(perfil.cod,a,uids,nome,coords);
         sel.disabled=false;
         try{ toast(ok?(u?"Coordenador definido: "+nome:"Coordenador removido"):"Não foi possível salvar (verifique as regras do Firebase)"); }catch(e){}
         if(B.mode!=="cloud"){ coords=readLS("escola_coords_local",[]); renderSheet(); }
@@ -4697,9 +4765,11 @@ window.__loadFirebase=function(){
       var membros=nucleoDeProfs(a);
       h+='<div class="eb-card2"><div class="eb-row" style="margin:0"><div class="eb-tt" style="margin:0">'+esc(a)+'</div><span class="eb-muted">'+membros.length+' professor(es)</span></div>';
       if(isMaster()){
-        var cd=coordDe(a), op='<option value="">— ninguém —</option>', ordem=profs.filter(function(p){return p.uid;}).sort(function(x,y){ var ax=(x.areas||[]).indexOf(a)>=0?0:1, ay=(y.areas||[]).indexOf(a)>=0?0:1; return ax-ay||String(x.nome||"").localeCompare(String(y.nome||"")); });
-        ordem.forEach(function(p){ op+='<option value="'+esc(p.uid)+'"'+(cd&&cd.uid===p.uid?" selected":"")+'>'+esc(p.nome||"—")+((p.areas||[]).indexOf(a)>=0?"":" (outra área)")+'</option>'; });
+        var cd=coordDe(a), op='<option value="">— ninguém —</option>', cdKey="", ordem=profsUnicos(profs).filter(function(p){return p.uid;}).sort(function(x,y){ var ax=(x.areas||[]).indexOf(a)>=0?0:1, ay=(y.areas||[]).indexOf(a)>=0?0:1; return ax-ay||String(x.nome||"").localeCompare(String(y.nome||"")); });
+        if(cd){ profs.forEach(function(p){ if(p.uid===cd.uid) cdKey=chaveProf(p); }); }
+        ordem.forEach(function(p){ op+='<option value="'+esc(chaveProf(p))+'"'+(cdKey&&cdKey===chaveProf(p)?" selected":"")+'>'+esc(p.nome||"—")+((p.areas||[]).indexOf(a)>=0?"":" (outra área)")+'</option>'; });
         h+='<label class="fld" style="margin:8px 0 4px"><span>Coordenador de área</span><select class="fldsel eb-coord" data-a="'+esc(a)+'">'+op+'</select></label>';
+        if(cd&&!cdKey) h+='<div class="eb-muted" style="margin:0 0 6px;color:#8a5a12">Coordenador atual ('+esc(cd.nome||"—")+') não está mais na lista de professores — escolha de novo.</div>';
       }
       if(membros.length) membros.forEach(function(m){h+='<div class="eb-item"><span>'+esc(m.nome||"—")+((m.disciplinas&&m.disciplinas.length)?' <span class="eb-muted">· '+esc(m.disciplinas.join(", "))+'</span>':'')+'</span><span class="eb-muted">'+esc(m.mat||"")+'</span></div>';});
       else h+='<div class="eb-muted" style="margin-top:6px">Ninguém neste núcleo ainda.</div>';
@@ -4714,7 +4784,60 @@ window.__loadFirebase=function(){
       +'<div class="eb-muted">O boletim consolidado por área (somando os núcleos) entra na próxima etapa. As notas continuam no seu aparelho — por enquanto, você tem <b>'+res.length+'</b> correção(ões) salva(s) localmente. Nada disso é enviado para a nuvem.</div></div>';
   }
 
-  function openPanel(){ if(!perfil){ $("eb-gate").style.display="flex"; $("eb-step-login").style.display="block"; $("eb-step-area").style.display="none"; return; } renderSheet(); $("eb-panel").style.display="flex"; }
+  async function entrarAdm(){
+    /* administrador master: abre o painel da escola sem cadastro de professor */
+    var cod=""; try{ cod=(readLS("mestre_cod",null)||"").toString().toUpperCase(); }catch(e){}
+    if(!cod){ cod=(window.prompt("Código da escola (ex.: AUZ-2026):")||"").trim().toUpperCase(); if(!cod) return false; writeLS("mestre_cod",cod); }
+    perfil={nome:"Administrador",mat:"",cod:cod,areas:[],disciplinas:[],__adm:true};
+    try{ if(!B.ready) await B.init(); }catch(e){}
+    try{ var e0=await B.escola(cod); if(e0&&e0.nome) perfil.__escolaNome=e0.nome; }catch(e){}
+    subscribeAll(); return true;
+  }
+  function mostrarPasso(n){ $("eb-step-entrar").style.display=n==="entrar"?"block":"none"; $("eb-step-login").style.display=n==="login"?"block":"none"; $("eb-step-area").style.display=n==="area"?"block":"none"; }
+  async function recuperarCadastro(){
+    /* mesmo aparelho/conta anônima ainda conhecida na nuvem: devolve o cadastro sem pedir nada */
+    try{ if(!B.ready) await B.init(); if(B.mode!=="cloud") return false;
+      var p=await B.getPerfil(); if(!p||!p.cod||!p.nome) return false;
+      writeLS(LK_PERFIL,p); perfil=p;
+      try{ var e0=await B.escola(p.cod); if(e0&&e0.nome) perfil.__escolaNome=e0.nome; }catch(e){}
+      subscribeAll(); showApp(); return true;
+    }catch(e){ return false; }
+  }
+  async function openPanel(){
+    if(!perfil&&isMaster()){ if(await entrarAdm()){ renderSheet(); $("eb-panel").style.display="flex"; return; } }
+    if(!perfil&&!isMaster()){ if(await recuperarCadastro()){ renderSheet(); $("eb-panel").style.display="flex"; return; } }
+    if(!perfil){ $("eb-gate").style.display="flex"; mostrarPasso("entrar"); return; }
+    renderSheet(); $("eb-panel").style.display="flex";
+  }
+  $("eb-to-reg").onclick=function(){ mostrarPasso("login"); };
+  $("eb-to-login").onclick=function(){ mostrarPasso("entrar"); };
+  $("eb-skip2").onclick=function(){ showApp(); };
+  $("eb-login").onclick=async function(){
+    var mat=$("eb-lmat").value.trim(), cod=$("eb-lcod").value.trim().toUpperCase(), e=$("eb-lerr"), btn=this;
+    if(!mat||!cod){ e.textContent="Preencha a matrícula e o código da escola."; return; }
+    e.textContent=""; btn.disabled=true; btn.textContent="Entrando…";
+    try{
+      if(!B.ready) await B.init();
+      if(B.mode!=="cloud"){ e.textContent="Sem conexão com a nuvem. Verifique a internet e tente de novo."; return; }
+      var ach=null; try{ ach=await B.acharProf(cod,mat); }catch(err){ e.textContent="Não consegui consultar a escola ("+((err&&(err.code||err.message))||"erro")+")."; return; }
+      if(!ach){ e.textContent="Não encontrei esta matrícula nesta escola. Confira os dados ou toque em “Primeiro acesso? Fazer cadastro”."; return; }
+      await B.entrar(ach);
+      perfil=await B.getPerfil()||ach; writeLS(LK_PERFIL,perfil);
+      try{ var e0=await B.escola(perfil.cod); if(e0&&e0.nome) perfil.__escolaNome=e0.nome; }catch(err){}
+      subscribeAll(); showApp();
+      try{ toast("Bem-vindo(a), "+(perfil.nome||"professor")+"."); }catch(err){}
+    } finally { btn.disabled=false; btn.textContent="Entrar"; }
+  };
+  $("eb-adm-btn").onclick=async function(){
+    var e=$("eb-lerr"), b=this; e.textContent=""; b.disabled=true; var t0=b.textContent; b.textContent="Abrindo o Google…";
+    try{
+      if(!(window.MestreAPI&&MestreAPI.loginAdm)){ e.textContent="Login do administrador indisponível."; return; }
+      var ok=await MestreAPI.loginAdm();
+      if(ok){ $("eb-gate").style.display="none"; showApp(); await openPanel(); }
+      else e.textContent="Esta conta Google não é a do administrador.";
+    }catch(err){ e.textContent="Não consegui entrar: "+((err&&(err.code||err.message))||"erro"); }
+    finally{ b.disabled=false; b.textContent=t0; }
+  };
   function closePanel(){ $("eb-panel").style.display="none"; }
   $("eb-fab").onclick=openPanel;
   $("eb-skip").onclick=function(){ showApp(); };
@@ -4725,7 +4848,7 @@ window.__loadFirebase=function(){
   (async function(){
     var cached=readLS(LK_PERFIL,null); var skip=readLS("escola_skip",null);
     if(cached){ perfil=cached; showApp(); await B.init(); perfil=await B.getPerfil()||cached; if(perfil){ if(!perfil.__escolaNome){var e=await B.escola(perfil.cod); perfil.__escolaNome=e.nome;} subscribeAll(); } }
-    else { showApp(); B.init(); }
+    else { showApp(); await B.init(); try{ if(!isMaster()) await recuperarCadastro(); }catch(e){} }
   })();
 })();
 </script>
@@ -5207,7 +5330,7 @@ var MC={ kind:null, db:null, root:null, email:null, master:false, fbUser:null, r
         }
       } else { cred=await auth.signInWithPopup(prov); }
     }catch(e){
-      if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment")){ await auth.signInWithRedirect(prov); return; }
+      if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment"||e.code==="auth/web-storage-unsupported")){ try{ localStorage.setItem("rectius_login_pending","1"); }catch(x){} await auth.signInWithRedirect(prov); return; }
       throw e;
     }
     this._setUser((cred&&cred.user)||auth.currentUser);
@@ -5787,7 +5910,7 @@ function bindPanel(){
 }
 function toast2(m){ try{ toast(m); }catch(e){} }
 async function backup(){
-  var data={app:"rectius",v:1,em:new Date().toISOString(),simulados:await LIB.all(),gabaritos:gabItems(),resultados:store.res,roster:store.roster};
+  var data={app:"rectius",v:1,em:new Date().toISOString(),simulados:await LIB.all(),gabaritos:gabItems(),resultados:store.res,roster:store.roster,acomp:lsGet("omr_acomp",{})};
   var bytes=new TextEncoder().encode(JSON.stringify(data));
   try{ await entregarArquivo(bytes,"rectius-backup-"+new Date().toISOString().slice(0,10)+".json","application/json"); }catch(e){}
 }
@@ -5842,14 +5965,400 @@ async function boot(){
   while(!(window.claude&&window.claude.use)&&tries<6){ await sleep(250); tries++; if(location.protocol==="https:"&&location.hostname.indexOf("github.io")>=0) break; }
   if(window.claude&&window.claude.use){ if(await MC.initClaude()&&MC.master){ await activate(); } return; }
   /* produção: só tenta reconectar sozinho quem já entrou como administrador antes */
-  var hint=null; try{ hint=localStorage.getItem(HINT); }catch(e){}
-  if(hint){ var ok=await MC.initFirebase(); if(ok&&MC.master){ try{ await activate(); }catch(e){} } }
+  var hint=null, pend=null; try{ hint=localStorage.getItem(HINT); pend=localStorage.getItem("rectius_login_pending"); }catch(e){}
+  if(hint||pend){
+    var ok=await MC.initFirebase();
+    try{ localStorage.removeItem("rectius_login_pending"); }catch(e){}
+    if(ok&&MC.master){ try{ localStorage.setItem(HINT,"1"); }catch(e){} try{ await activate(); }catch(e){} }
+  }
 }
-window.MestreAPI={ resolverNomes:resolverNomes, escApagar:escApagar, escEditar:escEditar, _escApply:escApply, _escStart:escStart,  resEditado:function(ids){ if(!M.active) return; var m=syncMeta(), set=new Set((ids||[]).map(String)); m.res=m.res.filter(function(x){ return !set.has(String(x)); }); setSyncMeta(m); scheduleSync(); },
+window.MestreAPI={ loginAdm:async function(){ await MC.login(); if(MC.master){ await activate(); return true; } return false; }, resolverNomes:resolverNomes, escApagar:escApagar, escEditar:escEditar, _escApply:escApply, _escStart:escStart,  resEditado:function(ids){ if(!M.active) return; var m=syncMeta(), set=new Set((ids||[]).map(String)); m.res=m.res.filter(function(x){ return !set.has(String(x)); }); setSyncMeta(m); scheduleSync(); },
   cartaoApagado:function(id){ if(!M.active) return; (async function(){ try{ await MC.delDoc("gabaritos/"+id); var m=syncMeta(); delete m.gab[id]; setSyncMeta(m); scheduleSync(); }catch(e){} })(); },  _poll:function(){ return 0; },  _lerXlsx:lerXlsx, _turmas:turmasDaPlanilha, _plano:planoImport, _imp:importarArquivo, _aplicar:aplicarImport,  _M:M, _MC:MC, _LIB:LIB, activate:activate, syncAll:syncAll, autosave:autosave, abrir:abrir, novo:novo, duplicar:duplicar, excluir:excluir, openPanel:openPanel, aidOf:aidOf, boot:boot };
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot); else boot();
 })();
 
+</script>
+<script id="acomp-js">
+(function(){
+"use strict";
+/* ============ ACOMPANHAMENTO (aditivo) ============
+   Série → Turma (A, B, C…) → Disciplina → Período; comparativo entre turmas; alunos em atenção;
+   ficha do aluno (com PIP e anotações); análise por questão por prova; relatórios em PDF.
+   Só LÊ as correções (store.res). As marcações de PIP e as anotações ficam em "omr_acomp". */
+var LKA="omr_acomp", LKM="omr_media_aprov", PERS=["1","2","3","4"];
+function $(s){ return document.querySelector(s); }
+function esc(s){ var d=document.createElement("div"); d.textContent=(s==null?"":String(s)); return d.innerHTML; }
+function lsGet(k,d){ try{ var v=localStorage.getItem(k); return v?JSON.parse(v):d; }catch(e){ return d; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+function fmt(n){ return (Math.round(n*10)/10).toFixed(1).replace(".",","); }
+function media(a){ return a.length? a.reduce(function(s,x){ return s+x; },0)/a.length : 0; }
+function meta(){ var v=parseFloat(String(lsGet(LKM,"")).replace(",",".")); return isFinite(v)&&v>0?v:6; }
+function norm(s){ return String(s==null?"":s).trim().toLowerCase(); }
+function perDe(r){ try{ return window.__perDe(r)||""; }catch(e){ return r.periodo?String(r.periodo):""; } }
+function mLabel(r){ try{ return window.__modLabel(r); }catch(e){ return r.modLabel||r.mod||""; } }
+function nota10(r){ return r.nq? Math.round(r.total/r.nq*100)/10 : 0; }
+
+/* ---------- série / turma ---------- */
+function serieDe(r){
+  var t=r.turma||"", m=/^([1-3])/.exec(t); if(m) return m[1];
+  m=/([1-3])\s*ª?\s*s[eé]rie/i.exec(r.turmaNome||""); if(m) return m[1];
+  try{ var c=store.customs&&store.customs[r.mod]; if(c&&c.serieId) return String(c.serieId); }catch(e){}
+  m=/([1-3])\s*ª?\s*s[eé]rie/i.exec(mLabel(r)); return m?m[1]:"";
+}
+function letraDe(r){
+  var m=/^[1-3]([A-Za-z])$/.exec(r.turma||""); if(m) return m[1].toUpperCase();
+  m=/s[eé]rie\s*([A-Za-z])\b/i.exec(r.turmaNome||""); return m?m[1].toUpperCase():"";
+}
+function turmaRot(r){ var s=serieDe(r), l=letraDe(r); return s&&l? (s+"ª série "+l) : (r.turmaNome||r.turma||"Sem turma"); }
+
+/* ---------- disciplinas e notas ---------- */
+function discNomes(r){
+  var n=(r.per&&r.per.length)||0, a=Array.isArray(r.areas)?r.areas.filter(function(x){ return x!=null&&String(x).trim()!==""; }):[];
+  if(a.length>=n&&n) return a.slice(0,n).map(String);
+  var kd=[]; try{ kd=(store.key&&store.key.disc)||[]; }catch(e){}
+  var out=[]; for(var i=0;i<n;i++){ out.push(String(a[i]||((r.mod==="m1"||!r.mod)&&kd[i])||("Disciplina "+(i+1)))); } return out;
+}
+function discTotal(r,i){
+  var d=(r.discN&&r.discN[i])||(r.counts&&r.counts[i]);
+  if(d) return d;
+  var n=(r.per&&r.per.length)||1; return (r.nq||0)/n;
+}
+/* nota 0–10 da correção (geral ou só da disciplina escolhida); null se a prova não tem essa disciplina */
+function nota(r,disc){
+  if(!disc) return nota10(r);
+  var dn=discNomes(r), i=dn.indexOf(disc); if(i<0||!r.per||r.per[i]==null) return null;
+  var t=discTotal(r,i); return t? Math.round(r.per[i]/t*100)/10 : null;
+}
+function aluKey(r){ return (r.turma||"")+"|"+norm(r.name||r.aluno||""); }
+
+/* ---------- filtros ---------- */
+var F={ser:"",let:"",disc:"",per:"all",area:"",aluno:""}, TAB="turmas", Q={prova:""};
+function okBase(r,usaSer,usaLet,usaPer){
+  if(usaSer&&F.ser&&serieDe(r)!==F.ser) return false;
+  if(usaLet&&F.let&&letraDe(r)!==F.let) return false;
+  if(usaPer){ var p=perDe(r); if(F.per==="semper"){ if(p) return false; } else if(F.per&&F.per!=="all"&&p!==F.per) return false; }
+  if(F.area&&r.area!==F.area) return false;
+  if(F.disc&&nota(r,F.disc)==null) return false;
+  return true;
+}
+function filtrar(){ return store.res.filter(function(r){ return okBase(r,true,true,true); }); }
+function todasDaSerie(ser){ return store.res.filter(function(r){ return (!ser||serieDe(r)===ser)&&okBase(r,false,false,false); }); }
+
+/* ---------- agregação por aluno ---------- */
+function alunos(list){
+  var m={};
+  list.forEach(function(r){
+    var k=aluKey(r), s=nota(r,F.disc); if(s==null) return;
+    var o=m[k]||(m[k]={key:k,nome:r.name||r.aluno||"—",turma:r.turma||"",rot:turmaRot(r),serie:serieDe(r),letra:letraDe(r),porPer:{},todas:[],regs:[]});
+    var p=perDe(r)||"0"; (o.porPer[p]=o.porPer[p]||[]).push(s); o.todas.push(s); o.regs.push(r);
+  });
+  return Object.keys(m).map(function(k){
+    var o=m[k]; o.media=media(o.todas); o.avg={}; var ps=[];
+    Object.keys(o.porPer).forEach(function(p){ o.avg[p]=media(o.porPer[p]); if(p!=="0") ps.push(p); });
+    ps.sort(); o.pers=ps; o.ult=ps.length?o.avg[ps[ps.length-1]]:o.media; o.ant=ps.length>1?o.avg[ps[ps.length-2]]:null;
+    return o;
+  });
+}
+function ordenar(a){ return a.sort(function(x,y){ return (x.serie+x.letra).localeCompare(y.serie+y.letra)||String(x.nome).localeCompare(String(y.nome),"pt"); }); }
+
+/* ---------- PIP e anotações (só neste aparelho) ---------- */
+function ac(){ return lsGet(LKA,{}); }
+function acGet(k){ var d=ac(); return d[k]||{pip:false,notas:[]}; }
+function acSet(k,v){ var d=ac(); d[k]=v; lsSet(LKA,d); }
+
+/* ---------- gabarito/respostas de uma correção ---------- */
+function chaveDe(r){
+  if(Array.isArray(r.key)&&r.key.length) return r.key;
+  try{ var c=store.customs&&store.customs[r.mod]; if(c&&Array.isArray(c.ans)&&c.ans.some(function(x){ return x; })) return c.ans; }catch(e){}
+  try{ if(r.mod==="m1"&&store.key&&Array.isArray(store.key.ans)) return store.key.ans; }catch(e){}
+  return null;
+}
+function discDaQuestao(r,i){
+  if(Array.isArray(r.discN)&&r.discN.length){ var acc=0; for(var a=0;a<r.discN.length;a++){ acc+=r.discN[a]; if(i<acc) return a; } return r.discN.length-1; }
+  if(r.mod==="m1"&&typeof NROW!=="undefined") return (i/NROW)|0;
+  return i<45?0:1;
+}
+function baseDe(r){ try{ return (MODELOS[r.mod]&&MODELOS[r.mod].base)||0; }catch(e){ return 0; } }
+function provaId(r){ return (r.mod||"")+"|"+mLabel(r)+"|"+serieDe(r); }
+
+/* estatística por questão para um conjunto de correções da mesma prova */
+function statsProva(regs){
+  var comKey=regs.filter(function(r){ return Array.isArray(r.answers)&&chaveDe(r); });
+  if(!comKey.length) return null;
+  var key=chaveDe(comKey[0]), n=comKey.length, out=[];
+  for(var i=0;i<key.length;i++){
+    if(key[i]==null) continue;
+    var cnt={}, br=0, ok=0;
+    comKey.forEach(function(r){ var a=r.answers[i]; if(a==null) br++; else { cnt[a]=(cnt[a]||0)+1; if(a===key[i]) ok++; } });
+    var mais=null, mn=0; Object.keys(cnt).forEach(function(l){ if(l!==key[i]&&cnt[l]>mn){ mais=l; mn=cnt[l]; } });
+    out.push({i:i,q:baseDe(comKey[0])+i+1,disc:discDaQuestao(comKey[0],i),gab:key[i],pct:Math.round(ok/n*100),branco:Math.round(br/n*100),mais:mais,maisPct:Math.round(mn/n*100)});
+  }
+  return {n:n,qs:out,nomes:discNomes(comKey[0])};
+}
+
+/* ---------- visual ---------- */
+function bar(pct,warn){ return '<span style="display:inline-block;vertical-align:middle;width:70px;height:10px;background:var(--surface-2,#EEF1F5);border-radius:5px;overflow:hidden"><i style="display:block;height:10px;width:'+Math.max(2,Math.min(100,pct))+'%;background:'+(warn?'#E2994B':'#0F6E56')+'"></i></span>'; }
+function chip(t,cor){ return '<span style="display:inline-block;margin:1px 3px 1px 0;padding:2px 8px;border-radius:10px;font-size:11px;background:'+cor+';color:#fff;white-space:nowrap">'+esc(t)+'</span>'; }
+function card(t,inner,extra){ return '<div class="card" style="padding:12px 14px;margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px"><div style="font-weight:600;font-size:13px">'+t+'</div>'+(extra||"")+'</div>'+inner+'</div>'; }
+function vazio(t){ return '<div style="color:var(--text-secondary,#5B6472);font-size:13px">'+t+'</div>'; }
+function sel(id,rot,ops,val,minw){ return '<label class="fld" style="margin:0;flex:1;min-width:'+(minw||110)+'px"><span>'+rot+'</span><select id="'+id+'" class="fldsel">'+ops.map(function(o){ return '<option value="'+esc(o[0])+'"'+(String(o[0])===String(val)?' selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select></label>'; }
+function tabelas(h){ return '<div class="tablewrap"><table>'+h+'</table></div>'; }
+function th(a){ return '<thead><tr>'+a.map(function(x,i){ return '<th'+(i>0&&x.n?' class="n"':'')+'>'+esc(x.t||x)+'</th>'; }).join('')+'</tr></thead>'; }
+
+/* ---------- barra de filtros ---------- */
+function barraFiltros(){
+  var base=store.res, series={}, letras={}, discs={}, areas={};
+  base.forEach(function(r){ var s=serieDe(r); if(s) series[s]=1; if((!F.ser||s===F.ser)&&letraDe(r)) letras[letraDe(r)]=1; if(r.area) areas[r.area]=1; discNomes(r).forEach(function(d){ discs[d]=1; }); });
+  var sOps=[["","Todas as séries"]].concat(Object.keys(series).sort().map(function(s){ return [s,s+"ª série"]; }));
+  var lOps=[["","Todas"]].concat(Object.keys(letras).sort().map(function(l){ return [l,"Turma "+l]; }));
+  var dOps=[["","Todas (geral)"]].concat(Object.keys(discs).sort(function(a,b){ return a.localeCompare(b,"pt"); }).map(function(d){ return [d,d]; }));
+  var pOps=[["all","Todos"]].concat(PERS.map(function(p){ return [p,p+"º período"]; })).concat([["semper","Sem período"]]);
+  var h='<div class="card" style="padding:12px"><div style="display:flex;gap:8px;flex-wrap:wrap">'
+    +sel("acSer","Série",sOps,F.ser,110)+sel("acLet","Turma",lOps,F.let,100)+sel("acDisc","Disciplina",dOps,F.disc,130)+sel("acPer","Período",pOps,F.per,110);
+  if(Object.keys(areas).length>1) h+=sel("acArea","Área",[["","Todas"]].concat(Object.keys(areas).sort().map(function(a){ return [a,a]; })),F.area,110);
+  return h+'<label class="fld" style="margin:0;width:100px"><span>Média de aprovação</span><input id="acMeta" type="text" inputmode="decimal" style="width:100%;min-width:0" value="'+String(meta()).replace(".",",")+'"></label></div></div>';
+}
+var ABAS=[["turmas","Turmas"],["atencao","Atenção"],["aluno","Aluno"],["questoes","Questões"]];
+function barraAbas(){ return '<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">'+ABAS.map(function(a){ return '<button type="button" data-ab="'+a[0]+'" class="segbtn'+(TAB===a[0]?' on':'')+'" style="flex:1;min-width:80px">'+a[1]+'</button>'; }).join('')+'</div>'; }
+
+/* ---------- aba Turmas ---------- */
+function visaoTurmas(list){
+  var al=alunos(list), mt=meta();
+  if(!al.length) return card("Sem dados",vazio("Nenhuma correção neste filtro."));
+  var n=al.length, mg=media(al.map(function(a){ return a.media; })), ok=al.filter(function(a){ return a.media>=mt; }).length;
+  var kp=function(t,v){ return '<div style="background:var(--surface-2,#F3F5F8);border:0.5px solid var(--border,#D8DEE8);border-radius:8px;padding:10px 12px"><div style="font-size:12px;color:var(--text-secondary,#5B6472)">'+t+'</div><div style="font-size:22px;font-weight:500">'+v+'</div></div>'; };
+  var h='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:10px">'+kp("Alunos",n)+kp("Média",fmt(mg))+kp("Na média",Math.round(ok/n*100)+"%")+kp("Abaixo da média",n-ok)+'</div>';
+  /* por turma: média, % na média e evolução por período */
+  var g={}; al.forEach(function(a){ var k=a.serie+"|"+a.letra+"|"+a.rot; (g[k]=g[k]||[]).push(a); });
+  var ks=Object.keys(g).sort();
+  var rows=ks.map(function(k){ var L=g[k], m=media(L.map(function(a){ return a.media; })), p=Math.round(L.filter(function(a){ return a.media>=mt; }).length/L.length*100);
+    var ev=PERS.map(function(x){ var v=L.filter(function(a){ return a.avg[x]!=null; }).map(function(a){ return a.avg[x]; }); return '<td class="n">'+(v.length?fmt(media(v)):'—')+'</td>'; }).join('');
+    return '<tr><td>'+esc(L[0].rot)+'</td><td class="n">'+L.length+'</td><td class="n">'+bar(m*10,m<mt)+' <b>'+fmt(m)+'</b></td><td class="n">'+p+'%</td>'+ev+'</tr>'; }).join('');
+  h+=card("Comparativo entre turmas",tabelas(th(["Turma",{t:"Alunos",n:1},{t:"Média",n:1},{t:"Na média",n:1},{t:"1º",n:1},{t:"2º",n:1},{t:"3º",n:1},{t:"4º",n:1}])+'<tbody>'+rows+'</tbody>'),
+    '<button class="btn" id="acPdfTurma" type="button" style="padding:5px 10px;font-size:12px">Relatório em PDF</button>');
+  /* por disciplina (quando não há disciplina escolhida) */
+  if(!F.disc){
+    var dn={}; list.forEach(function(r){ discNomes(r).forEach(function(d){ dn[d]=1; }); });
+    var ds=Object.keys(dn).sort(function(a,b){ return a.localeCompare(b,"pt"); });
+    if(ds.length>1&&ds.length<=7){
+      var rd=ks.map(function(k){ var L=g[k], regs=[]; L.forEach(function(a){ regs=regs.concat(a.regs); });
+        return '<tr><td>'+esc(L[0].rot)+'</td>'+ds.map(function(d){ var v=regs.map(function(r){ return nota(r,d); }).filter(function(x){ return x!=null; }); return '<td class="n">'+(v.length?fmt(media(v)):'—')+'</td>'; }).join('')+'</tr>'; }).join('');
+      h+=card("Média por disciplina (0–10)",tabelas(th(["Turma"].concat(ds.map(function(d){ return {t:d,n:1}; })))+'<tbody>'+rd+'</tbody>'));
+    }
+  }
+  /* distribuição */
+  var fx=[["0 a 2,9",0,3],["3 a 4,9",3,5],["5 a 6,9",5,7],["7 a 8,9",7,9],["9 a 10",9,11]], cnt=fx.map(function(f){ return al.filter(function(a){ return a.media>=f[1]&&a.media<f[2]; }).length; }), mx=Math.max.apply(null,cnt)||1;
+  h+=card("Distribuição das notas",fx.map(function(f,i){ return '<div style="display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px"><span style="width:70px;flex:none">'+f[0]+'</span>'+bar(cnt[i]/mx*100,f[2]<=5)+'<span>'+cnt[i]+'</span></div>'; }).join(""));
+  return h;
+}
+
+/* ---------- aba Atenção ---------- */
+function motivos(a){
+  var mt=meta(), m=[];
+  if(a.ult<mt) m.push(["Abaixo da média","#C0392B"]);
+  if(a.ant!=null&&a.ult-a.ant<=-1) m.push(["Queda de "+fmt(a.ant-a.ult)+" pt","#B9770E"]);
+  if(a.ant!=null&&a.ult<mt&&a.ant<mt) m.push(["2 períodos abaixo","#922B21"]);
+  if(a.ult>=mt&&a.ult<mt+0.5) m.push(["No limite","#6C7A89"]);
+  return m;
+}
+function sequencia(a){ return a.pers.length? a.pers.map(function(p){ return fmt(a.avg[p]); }).join(" → ") : fmt(a.media); }
+function visaoAtencao(list){
+  var al=alunos(list).map(function(a){ a.mot=motivos(a); return a; }).filter(function(a){ return a.mot.length; });
+  al.sort(function(a,b){ return b.mot.length-a.mot.length||a.ult-b.ult; });
+  var h="";
+  var linhas=al.map(function(a){ return '<tr><td>'+esc(a.nome)+'</td><td>'+esc(a.rot)+'</td><td>'+esc(sequencia(a))+'</td><td>'+a.mot.map(function(m){ return chip(m[0],m[1]); }).join("")+(acGet(a.key).pip?chip("PIP","#0F6E56"):"")+'</td><td><button class="btn ghost" data-ficha="'+esc(a.key)+'" type="button" style="padding:4px 9px;font-size:12px">Ficha</button></td></tr>'; }).join('');
+  h+=card("Alunos em atenção ("+al.length+")",al.length?tabelas(th(["Aluno","Turma","Notas por período","Motivo",""])+'<tbody>'+linhas+'</tbody>'):vazio("Nenhum aluno em atenção neste filtro."));
+  /* grupo em recomposição */
+  var todos=alunos(list).filter(function(a){ return acGet(a.key).pip; });
+  if(todos.length){
+    var cmp=todos.filter(function(a){ return a.pers.length>1; }), melhor=cmp.filter(function(a){ return a.avg[a.pers[a.pers.length-1]]>a.avg[a.pers[0]]; }).length;
+    var lr=todos.map(function(a){ var d=a.pers.length>1?(a.avg[a.pers[a.pers.length-1]]-a.avg[a.pers[0]]):null; return '<tr><td>'+esc(a.nome)+'</td><td>'+esc(a.rot)+'</td><td>'+esc(sequencia(a))+'</td><td class="n">'+(d==null?'—':(d>0?'+':'')+fmt(d))+'</td></tr>'; }).join('');
+    h+=card("Alunos em recomposição / PIP ("+todos.length+")",'<div style="font-size:13px;margin-bottom:6px">'+(cmp.length?melhor+' de '+cmp.length+' com nota maior no último período do que no primeiro.':'Ainda sem dois períodos para comparar.')+'</div>'+tabelas(th(["Aluno","Turma","Notas por período",{t:"Variação",n:1}])+'<tbody>'+lr+'</tbody>'));
+  }
+  return h;
+}
+
+/* ---------- aba Aluno (ficha) ---------- */
+function quartil(a,pool){
+  if(pool.length<8) return null;
+  var acima=pool.filter(function(x){ return x.media>a.media; }).length, pos=acima/pool.length;
+  return pos<0.25?"entre os 25% com maiores notas da série":pos<0.5?"na faixa intermediária alta da série":pos<0.75?"na faixa intermediária baixa da série":"entre os 25% com menores notas da série";
+}
+function perfilRespostas(a){
+  var tot=0, br=0, fac=[0,0], dif=[0,0], temKey=false;
+  var cache={};
+  a.regs.forEach(function(r){
+    var key=chaveDe(r); if(!Array.isArray(r.answers)||!key) return; temKey=true;
+    var pid=provaId(r); if(!cache[pid]){ var regs=store.res.filter(function(x){ return provaId(x)===pid; }); cache[pid]=regs.length>=8?statsProva(regs):null; }
+    var st=cache[pid], mp={}; if(st) st.qs.forEach(function(q){ mp[q.i]=q.pct; });
+    for(var i=0;i<key.length;i++){ if(key[i]==null) continue; tot++; var x=r.answers[i], certo=(x!=null&&x===key[i]); if(x==null) br++;
+      if(mp[i]!=null){ if(mp[i]>=70){ fac[1]++; if(certo) fac[0]++; } else if(mp[i]<=40){ dif[1]++; if(certo) dif[0]++; } } }
+  });
+  if(!temKey||!tot) return null;
+  return {brancoPct:Math.round(br/tot*100),br:br,tot:tot,facPct:fac[1]?Math.round(fac[0]/fac[1]*100):null,difPct:dif[1]?Math.round(dif[0]/dif[1]*100):null};
+}
+function dadosFicha(a){
+  var rs=a.regs, mt=meta();
+  var nomes=[]; rs.forEach(function(r){ discNomes(r).forEach(function(d){ if(nomes.indexOf(d)<0) nomes.push(d); }); });
+  var serieAl=alunos(todasDaSerie(a.serie)), turmaAl=serieAl.filter(function(x){ return x.turma===a.turma; });
+  var pers=a.pers.slice(); if(a.avg["0"]!=null) pers.push("0");
+  var linhas=pers.map(function(p){
+    var rr=rs.filter(function(r){ return (perDe(r)||"0")===p; });
+    return {p:p,geral:a.avg[p],turma:media(turmaAl.filter(function(x){ return x.avg[p]!=null; }).map(function(x){ return x.avg[p]; })),serie:media(serieAl.filter(function(x){ return x.avg[p]!=null; }).map(function(x){ return x.avg[p]; })),
+      disc:nomes.map(function(d){ var v=rr.map(function(r){ return nota(r,d); }).filter(function(x){ return x!=null; }); return v.length?media(v):null; })};
+  });
+  return {nomes:nomes,linhas:linhas,serieAl:serieAl,turmaAl:turmaAl,quart:quartil(a,serieAl),perfil:perfilRespostas(a),mt:mt};
+}
+function nomePer(p){ return p==="0"?"Sem período":p+"º período"; }
+function visaoAluno(list){
+  var al=ordenar(alunos(list));
+  if(!al.length) return card("Sem dados",vazio("Nenhuma correção neste filtro."));
+  var cur=al.filter(function(a){ return a.key===F.aluno; })[0]||null;
+  var h='<div class="card" style="padding:12px;margin-top:10px"><label class="fld" style="margin:0"><span>Aluno</span><select id="acAl" class="fldsel"><option value="">Escolha o aluno…</option>'+al.map(function(a){ return '<option value="'+esc(a.key)+'"'+(cur&&cur.key===a.key?' selected':'')+'>'+esc(a.nome)+' · '+esc(a.rot)+'</option>'; }).join('')+'</select></label></div>';
+  if(!cur) return h+card("Ficha do aluno",vazio("Escolha um aluno para ver o histórico por período, a comparação com a turma e a série, e para registrar anotações."));
+  var d=dadosFicha(cur), mt=d.mt, reg=acGet(cur.key), tend="—";
+  if(cur.ant!=null){ var df=cur.ult-cur.ant; tend=(df>0.3?"▲ subiu ":df<-0.3?"▼ caiu ":"● estável ")+(df>0?"+":"")+fmt(df); }
+  var kp=function(t,v){ return '<div style="background:var(--surface-2,#F3F5F8);border:0.5px solid var(--border,#D8DEE8);border-radius:8px;padding:10px 12px"><div style="font-size:12px;color:var(--text-secondary,#5B6472)">'+t+'</div><div style="font-size:20px;font-weight:500">'+v+'</div></div>'; };
+  h+='<div class="card" style="padding:12px 14px;margin-top:10px"><div style="font-weight:600;font-size:15px">'+esc(cur.nome)+'</div><div style="font-size:13px;color:var(--text-secondary,#5B6472)">'+esc(cur.rot)+'</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:10px">'+kp("Média geral",fmt(cur.media))+kp("Último período",fmt(cur.ult))+kp("Tendência",tend)+kp("Situação",cur.ult>=mt?"Na média":"Abaixo")+'</div>'
+    +(d.quart?'<div style="font-size:13px;margin-top:8px">Posição: <b>'+esc(d.quart)+'</b> (faixa, não é ranking).</div>':'<div style="font-size:12px;color:var(--text-secondary,#5B6472);margin-top:8px">Poucos alunos da série para estimar a posição.</div>')
+    +'<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px"><input type="checkbox" id="acPip"'+(reg.pip?' checked':'')+'> Em recomposição / PIP</label></div>';
+  var cab=["Período",{t:"Aluno",n:1},{t:"Turma",n:1},{t:"Série",n:1}].concat(d.nomes.map(function(x){ return {t:x,n:1}; }));
+  var lin=d.linhas.map(function(l){ return '<tr><td>'+nomePer(l.p)+'</td><td class="n"><b>'+fmt(l.geral)+'</b></td><td class="n">'+(l.turma?fmt(l.turma):'—')+'</td><td class="n">'+(l.serie?fmt(l.serie):'—')+'</td>'+l.disc.map(function(v){ return '<td class="n">'+(v==null?'—':fmt(v))+'</td>'; }).join('')+'</tr>'; }).join('');
+  h+=card("Histórico por período (0–10)",tabelas(th(cab)+'<tbody>'+lin+'</tbody>')+'<div style="font-size:11px;color:var(--text-secondary,#5B6472);margin-top:4px">“Turma” e “Série” são as médias dos colegas no mesmo período.</div>');
+  /* pontos fortes/fracos */
+  var ult=d.linhas.filter(function(l){ return l.p!=="0"; }).slice(-1)[0];
+  if(ult&&d.nomes.length>1){
+    var pares=d.nomes.map(function(n,i){ return {n:n,v:ult.disc[i]}; }).filter(function(x){ return x.v!=null; }).sort(function(a,b){ return b.v-a.v; });
+    if(pares.length>1) h+=card("Pontos fortes e fracos ("+nomePer(ult.p)+")",'<div style="font-size:13px">Mais forte: <b>'+esc(pares[0].n)+'</b> ('+fmt(pares[0].v)+'). Mais fraca: <b>'+esc(pares[pares.length-1].n)+'</b> ('+fmt(pares[pares.length-1].v)+').</div>');
+  }
+  /* perfil de respostas */
+  var pf=d.perfil;
+  h+=card("Perfil de respostas",pf?('<div style="font-size:13px;line-height:1.6">Questões sem resposta (em branco ou anuladas): <b>'+pf.brancoPct+'%</b> ('+pf.br+' de '+pf.tot+').'
+    +(pf.facPct!=null?'<br>Acerto nas questões que a maioria acertou: <b>'+pf.facPct+'%</b>.':'')+(pf.difPct!=null?'<br>Acerto nas questões mais difíceis: <b>'+pf.difPct+'%</b>.':'')
+    +(pf.brancoPct>=15?'<br><span style="color:#B9770E">Muitas questões sem resposta: vale conversar sobre tempo de prova e engajamento.</span>':'')
+    +(pf.facPct!=null&&pf.facPct<60?'<br><span style="color:#B9770E">Erra questões que a maioria acerta: pode indicar desatenção ou lacuna básica.</span>':'')+'</div>')
+    :vazio("Este aluno não tem correções com o gabarito guardado (as novas correções passam a guardar)."));
+  /* anotações */
+  var nt=(reg.notas||[]).map(function(x,i){ return '<div style="display:flex;gap:8px;justify-content:space-between;align-items:flex-start;padding:6px 0;border-top:0.5px solid var(--border,#D8DEE8);font-size:13px"><div><span style="color:var(--text-secondary,#5B6472);font-size:11px">'+esc(x.t)+'</span><br>'+esc(x.x)+'</div><button class="btn ghost danger" data-delnota="'+i+'" type="button" style="padding:3px 8px;font-size:11px">remover</button></div>'; }).join('');
+  h+=card("Anotações do professor",'<textarea id="acNota" class="fldsel" rows="2" style="width:100%;box-sizing:border-box" placeholder="Ex.: conversei com a família; precisa de reforço em Geografia"></textarea><button class="btn" id="acAddNota" type="button" style="margin-top:6px;padding:6px 12px;font-size:13px">Adicionar anotação</button>'+nt+'<div style="font-size:11px;color:var(--text-secondary,#5B6472);margin-top:6px">As anotações e a marca de PIP ficam só neste aparelho (entram no backup).</div>');
+  h+='<div style="margin-top:10px"><button class="btn" id="acPdfFicha" type="button">Ficha do aluno em PDF</button></div>';
+  return h;
+}
+
+/* ---------- aba Questões ---------- */
+function visaoQuestoes(list){
+  var g={}; list.forEach(function(r){ if(Array.isArray(r.answers)&&chaveDe(r)){ var k=provaId(r); (g[k]=g[k]||[]).push(r); } });
+  var ks=Object.keys(g).sort(function(a,b){ return g[b].length-g[a].length; });
+  if(!ks.length) return card("Análise por questão",vazio("Não há correções com respostas e gabarito neste filtro. As correções novas passam a guardar o gabarito; nas antigas, o app usa o gabarito do cartão quando ele ainda existe."));
+  if(!Q.prova||!g[Q.prova]) Q.prova=ks[0];
+  var regs=g[Q.prova], st=statsProva(regs), r0=regs[0];
+  var h='<div class="card" style="padding:12px;margin-top:10px"><label class="fld" style="margin:0"><span>Prova (cada série tem as suas questões)</span><select id="acProva" class="fldsel">'+ks.map(function(k){ var r=g[k][0]; return '<option value="'+esc(k)+'"'+(k===Q.prova?' selected':'')+'>'+esc(mLabel(r))+(serieDe(r)?' · '+serieDe(r)+'ª série':'')+' ('+g[k].length+' corr.)</option>'; }).join('')+'</select></label></div>';
+  if(!st||!st.qs.length) return h+card("Sem dados",vazio("Sem questões para analisar."));
+  var md=Math.round(media(st.qs.map(function(q){ return q.pct; })));
+  var porD={}; st.qs.forEach(function(q){ (porD[q.disc]=porD[q.disc]||[]).push(q.pct); });
+  var dl=Object.keys(porD).sort().map(function(d){ var m=Math.round(media(porD[d])); return '<div style="display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px"><span style="width:120px;flex:none">'+esc(st.nomes[d]||("Bloco "+(+d+1)))+'</span>'+bar(m,m<50)+'<span>'+m+'%</span></div>'; }).join('');
+  h+=card("Resumo da prova",'<div style="font-size:13px;margin-bottom:6px">'+st.n+' correções · acerto médio <b>'+md+'%</b></div>'+dl);
+  var ord=st.qs.slice().sort(function(a,b){ return a.pct-b.pct||a.i-b.i; });
+  var lin=ord.map(function(q){ return '<tr><td>'+q.q+'</td><td>'+esc(st.nomes[q.disc]||"")+'</td><td class="n">'+bar(q.pct,q.pct<40)+' '+q.pct+'%</td><td class="n">'+esc(q.gab)+'</td><td class="n">'+(q.mais?esc(q.mais)+' ('+q.maisPct+'%)':'—')+'</td><td class="n">'+q.branco+'%</td></tr>'; }).join('');
+  h+=card("Questões, da que mais errou para a que menos errou",tabelas(th(["Q.","Disciplina",{t:"Acerto",n:1},{t:"Gab.",n:1},{t:"Erro mais comum",n:1},{t:"Em branco",n:1}])+'<tbody>'+lin+'</tbody>'));
+  return h;
+}
+
+/* ---------- PDF ---------- */
+async function novoPdf(){ var J=await loadJsPDF(); if(!J) throw new Error("pdf"); return new J({unit:"mm",format:"a4"}); }
+function pdfTabela(doc,x,y,cols,rows,opt){
+  var rh=6, W=cols.reduce(function(s,c){ return s+c; },0);
+  function cab(yy){ doc.setFillColor(15,110,86); doc.rect(x,yy-4.2,W,rh,"F"); doc.setTextColor(255); doc.setFont("helvetica","bold"); doc.setFontSize(9); var cx=x+1.5; (opt.head).forEach(function(t,i){ doc.text(String(t),cx,yy); cx+=cols[i]; }); doc.setTextColor(0); doc.setFont("helvetica","normal"); return yy+rh; }
+  y=cab(y);
+  rows.forEach(function(r,k){ if(y>280){ doc.addPage(); y=cab(20); } if(k%2){ doc.setFillColor(243,245,248); doc.rect(x,y-4.2,W,rh,"F"); } var cx=x+1.5; doc.setFontSize(9); r.forEach(function(t,i){ var s=String(t); var mx=cols[i]-2; while(s.length>3&&doc.getTextWidth(s)>mx) s=s.slice(0,-2)+"…"; doc.text(s,cx,y); cx+=cols[i]; }); y+=rh; });
+  return y+3;
+}
+function pdfTitulo(doc,t,sub){ doc.setFont("helvetica","bold"); doc.setFontSize(15); doc.text(t,14,18); doc.setFont("helvetica","normal"); doc.setFontSize(10); doc.setTextColor(90); doc.text(sub,14,24); doc.setTextColor(0); return 32; }
+function descFiltro(){ var p=[]; if(F.ser) p.push(F.ser+"ª série"); if(F.let) p.push("turma "+F.let); if(F.disc) p.push(F.disc); if(F.per&&F.per!=="all") p.push(F.per==="semper"?"sem período":F.per+"º período"); return p.length?p.join(" · "):"todas as turmas e períodos"; }
+function secao(doc,y,t){ if(y>265){ doc.addPage(); y=20; } doc.setFont("helvetica","bold"); doc.setFontSize(11); doc.text(t,14,y); doc.setFont("helvetica","normal"); return y+6; }
+async function pdfTurma(){
+  var list=filtrar(), al=alunos(list), mt=meta();
+  if(!al.length){ toast("Sem dados neste filtro."); return; }
+  var doc=await novoPdf(), y=pdfTitulo(doc,"Relatório de desempenho","Filtro: "+descFiltro()+" · gerado em "+new Date().toLocaleDateString("pt-BR"));
+  var mg=media(al.map(function(a){ return a.media; })), ok=al.filter(function(a){ return a.media>=mt; }).length;
+  doc.setFontSize(10); doc.text(al.length+" alunos · média "+fmt(mg)+" · "+Math.round(ok/al.length*100)+"% na média ("+String(mt).replace(".",",")+") · "+(al.length-ok)+" abaixo",14,y); y+=8;
+  var g={}; al.forEach(function(a){ var k=a.serie+"|"+a.letra+"|"+a.rot; (g[k]=g[k]||[]).push(a); });
+  y=secao(doc,y,"Comparativo entre turmas");
+  y=pdfTabela(doc,14,y,[48,20,22,24,17,17,17,17],Object.keys(g).sort().map(function(k){ var L=g[k], m=media(L.map(function(a){ return a.media; })); return [L[0].rot,L.length,fmt(m),Math.round(L.filter(function(a){ return a.media>=mt; }).length/L.length*100)+"%"].concat(PERS.map(function(x){ var v=L.filter(function(a){ return a.avg[x]!=null; }).map(function(a){ return a.avg[x]; }); return v.length?fmt(media(v)):"-"; })); }),{head:["Turma","Alunos","Média","Na média","1º","2º","3º","4º"]});
+  var at=al.map(function(a){ a.mot=motivos(a); return a; }).filter(function(a){ return a.mot.length; }).sort(function(a,b){ return b.mot.length-a.mot.length||a.ult-b.ult; });
+  y=secao(doc,y,"Alunos em atenção ("+at.length+")");
+  y=pdfTabela(doc,14,y,[50,30,36,66],at.map(function(a){ return [a.nome,a.rot,sequencia(a).replace(/→/g,"->"),a.mot.map(function(m){ return m[0]; }).join(", ")]; }),{head:["Aluno","Turma","Notas por período","Motivo"]});
+  var g2={}; list.forEach(function(r){ if(Array.isArray(r.answers)&&chaveDe(r)){ var k=provaId(r); (g2[k]=g2[k]||[]).push(r); } });
+  var crit=[]; Object.keys(g2).forEach(function(k){ var st=statsProva(g2[k]); if(st) st.qs.forEach(function(q){ if(q.pct<40) crit.push([mLabel(g2[k][0]).slice(0,38),q.q,st.nomes[q.disc]||"",q.pct+"%",q.mais?q.mais+" ("+q.maisPct+"%)":"-"]); }); });
+  if(crit.length){ crit.sort(function(a,b){ return parseInt(a[3])-parseInt(b[3]); }); y=secao(doc,y,"Questões críticas (acerto abaixo de 40%)");
+    y=pdfTabela(doc,14,y,[70,14,44,22,32],crit.slice(0,25),{head:["Prova","Q.","Disciplina","Acerto","Erro comum"]}); }
+  var bytes=new Uint8Array(doc.output("arraybuffer"));
+  await entregarArquivo(bytes,"relatorio-"+(F.ser?F.ser+"serie":"geral")+(F.let?F.let:"")+"-"+new Date().toISOString().slice(0,10)+".pdf","application/pdf");
+}
+async function pdfFicha(){
+  var al=alunos(filtrar()), cur=al.filter(function(a){ return a.key===F.aluno; })[0]; if(!cur){ toast("Escolha um aluno."); return; }
+  var d=dadosFicha(cur), reg=acGet(cur.key), doc=await novoPdf();
+  var y=pdfTitulo(doc,"Ficha do aluno",cur.nome+" · "+cur.rot+" · gerado em "+new Date().toLocaleDateString("pt-BR"));
+  doc.setFontSize(10); doc.text("Média geral "+fmt(cur.media)+" · último período "+fmt(cur.ult)+(d.quart?" · "+d.quart:"")+(reg.pip?" · em recomposição/PIP":""),14,y); y+=8;
+  y=secao(doc,y,"Histórico por período (0-10)");
+  var nm=d.nomes.slice(0,5), w=Math.floor((182-24-24-24-26)/Math.max(1,nm.length));
+  y=pdfTabela(doc,14,y,[26,24,24,24].concat(nm.map(function(){ return w; })),d.linhas.map(function(l){ return [nomePer(l.p),fmt(l.geral),l.turma?fmt(l.turma):"-",l.serie?fmt(l.serie):"-"].concat(nm.map(function(n,i){ var v=l.disc[d.nomes.indexOf(n)]; return v==null?"-":fmt(v); })); }),{head:["Período","Aluno","Turma","Série"].concat(nm)});
+  if(d.perfil){ y=secao(doc,y,"Perfil de respostas"); doc.setFontSize(10); doc.text("Sem resposta: "+d.perfil.brancoPct+"% ("+d.perfil.br+" de "+d.perfil.tot+")"+(d.perfil.facPct!=null?" · acerto nas questões fáceis: "+d.perfil.facPct+"%":"")+(d.perfil.difPct!=null?" · nas difíceis: "+d.perfil.difPct+"%":""),14,y); y+=8; }
+  if((reg.notas||[]).length){ y=secao(doc,y,"Anotações"); doc.setFontSize(10); reg.notas.forEach(function(n){ var ls=doc.splitTextToSize(n.t+" - "+n.x,180); if(y+ls.length*5>285){ doc.addPage(); y=20; } doc.text(ls,14,y); y+=ls.length*5+2; }); }
+  var bytes=new Uint8Array(doc.output("arraybuffer"));
+  await entregarArquivo(bytes,"ficha-"+norm(cur.nome).replace(/[^a-z0-9]+/g,"-").slice(0,30)+".pdf","application/pdf");
+}
+
+/* ---------- montagem ---------- */
+function corpo(){
+  var list=filtrar(), h=barraFiltros()+barraAbas();
+  h+= TAB==="turmas"?visaoTurmas(list) : TAB==="atencao"?visaoAtencao(list) : TAB==="aluno"?visaoAluno(list) : visaoQuestoes(list);
+  return h;
+}
+function draw(){
+  var b=$("#acompBody"); if(!b||b.classList.contains("hidden")) return;
+  b.innerHTML=corpo(); ligar(b);
+}
+function ligar(b){
+  function on(id,fn){ var e=b.querySelector(id); if(e) e.onchange=fn; }
+  on("#acSer",function(){ F.ser=this.value; F.let=""; draw(); });
+  on("#acLet",function(){ F.let=this.value; draw(); });
+  on("#acDisc",function(){ F.disc=this.value; draw(); });
+  on("#acPer",function(){ F.per=this.value; draw(); });
+  on("#acArea",function(){ F.area=this.value; draw(); });
+  on("#acMeta",function(){ var v=parseFloat(String(this.value).replace(",",".")); if(isFinite(v)&&v>0&&v<=10) lsSet(LKM,String(v)); draw(); });
+  on("#acAl",function(){ F.aluno=this.value; draw(); });
+  on("#acProva",function(){ Q.prova=this.value; draw(); });
+  Array.prototype.forEach.call(b.querySelectorAll("[data-ab]"),function(x){ x.onclick=function(){ TAB=x.getAttribute("data-ab"); draw(); }; });
+  Array.prototype.forEach.call(b.querySelectorAll("[data-ficha]"),function(x){ x.onclick=function(){ F.aluno=x.getAttribute("data-ficha"); TAB="aluno"; draw(); window.scrollTo(0,0); }; });
+  var pip=b.querySelector("#acPip"); if(pip) pip.onchange=function(){ var r=acGet(F.aluno); r.pip=pip.checked; acSet(F.aluno,r); };
+  var add=b.querySelector("#acAddNota"); if(add) add.onclick=function(){ var t=b.querySelector("#acNota"), v=(t.value||"").trim(); if(!v) return; var r=acGet(F.aluno); r.notas=(r.notas||[]); r.notas.push({t:new Date().toLocaleDateString("pt-BR"),x:v}); acSet(F.aluno,r); draw(); };
+  Array.prototype.forEach.call(b.querySelectorAll("[data-delnota]"),function(x){ x.onclick=function(){ var r=acGet(F.aluno); r.notas.splice(+x.getAttribute("data-delnota"),1); acSet(F.aluno,r); draw(); }; });
+  var pt=b.querySelector("#acPdfTurma"); if(pt) pt.onclick=async function(){ pt.disabled=true; try{ await pdfTurma(); }catch(e){ toast("Não consegui gerar o PDF."); } pt.disabled=false; };
+  var pf=b.querySelector("#acPdfFicha"); if(pf) pf.onclick=async function(){ pf.disabled=true; try{ await pdfFicha(); }catch(e){ toast("Não consegui gerar o PDF."); } pf.disabled=false; };
+}
+function esconder(){ var b=$("#acompBody"); if(b) b.classList.add("hidden"); }
+function mount(){
+  var seg=$("#notasSeg"); if(!seg||$("#acompBody")) return;
+  seg.style.flexWrap="wrap";
+  var btn=document.createElement("button"); btn.className="segbtn"; btn.dataset.view="acomp"; btn.textContent="Acompanhar"; btn.type="button"; seg.appendChild(btn);
+  var ref=$("#painelBody")||$("#periodoBody")||$("#analiseBody"), body=document.createElement("div"); body.id="acompBody"; body.className="hidden"; ref.parentNode.insertBefore(body,ref.nextSibling);
+  seg.addEventListener("click",function(e){ var s=e.target.closest&&e.target.closest(".segbtn"); if(s&&s!==btn) esconder(); },true);
+  btn.onclick=function(){
+    Array.prototype.forEach.call(document.querySelectorAll("#notasSeg .segbtn"),function(x){ x.classList.toggle("on",x===btn); });
+    try{ var av=$("#colegasAviso"); if(av) av.style.display="none"; }catch(e){}
+    ["resultsBody","analiseBody","periodoBody","painelBody"].forEach(function(i){ var e=document.getElementById(i); if(e) e.classList.add("hidden"); });
+    var l=$("#filtroNotas")&&$("#filtroNotas").closest("label"); if(l) l.style.display="none";
+    ["boletimBtn","xlsxBtn","dashBtn","clearNotasBtn"].forEach(function(i){ var e=document.getElementById(i); if(e) e.style.display="none"; });
+    body.classList.remove("hidden"); draw();
+  };
+  var orig=window.renderNotasView; if(orig) window.renderNotasView=function(){ esconder(); return orig.apply(this,arguments); };
+  var origRR=window.renderResults; if(origRR) window.renderResults=function(){ var r=origRR.apply(this,arguments); if(!body.classList.contains("hidden")) draw(); return r; };
+  window.AcompAPI={ _F:F, _alunos:function(){ return alunos(filtrar()); }, _draw:draw };
+}
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ try{ mount(); }catch(e){} }); else { try{ mount(); }catch(e){} }
+})();
 </script>
 </body>
 </html>
