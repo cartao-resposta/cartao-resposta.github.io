@@ -6390,16 +6390,16 @@ function montar(per){
     var nome=String(r.name||r.aluno||"").trim(); if(!nome) return;
     var s=U.serieDe(r), l=U.letraDe(r); if(!s||!l){ semTurma++; return; }
     var aba=s+"º "+l;
-    U.discNomes(r).forEach(function(d){
-      var n=U.nota(r,d); if(n==null) return;
+    U.discNomes(r).forEach(function(d0){
+      var d=String(d0).trim(), n=U.nota(r,d0); if(n==null) return;
       var k=aba+"|"+norm(nome)+"|"+norm(d), ts=r.ts||"";
       if(!m[k]||ts>=m[k].ts) m[k]={aba:aba,nome:nome,disc:d,nota:n,ts:ts};
       alunos[aba+"|"+norm(nome)]=1;
     });
   });
   var itens=Object.keys(m).map(function(k){ var o=m[k]; return {aba:o.aba,nome:o.nome,disc:o.disc,nota:o.nota}; });
-  var abas={}, discs={}; itens.forEach(function(i){ abas[i.aba]=1; discs[i.disc]=1; });
-  return { itens:itens, semTurma:semTurma, nAlunos:Object.keys(alunos).length, abas:Object.keys(abas).sort(), discs:Object.keys(discs) };
+  var abas={}, discs={}; itens.forEach(function(i){ abas[i.aba]=1; if(!discs[norm(i.disc)]) discs[norm(i.disc)]=i.disc; });
+  return { itens:itens, semTurma:semTurma, nAlunos:Object.keys(alunos).length, abas:Object.keys(abas).sort(), discs:Object.keys(discs).map(function(k){ return discs[k]; }) };
 }
 
 /* ---------- conversa com a planilha ---------- */
