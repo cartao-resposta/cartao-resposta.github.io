@@ -949,7 +949,7 @@ tr.me td{font-weight:700}
     </div>
   </section>
 
-  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 3dez-acompanhar</span></div>
+  <div class="sig">Desenvolvido por <b>Thiago Silveira</b> · <span style="opacity:.7">versão 7dez-planilha</span></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -6355,10 +6355,184 @@ function mount(){
   };
   var orig=window.renderNotasView; if(orig) window.renderNotasView=function(){ esconder(); return orig.apply(this,arguments); };
   var origRR=window.renderResults; if(origRR) window.renderResults=function(){ var r=origRR.apply(this,arguments); if(!body.classList.contains("hidden")) draw(); return r; };
-  window.AcompAPI={ _F:F, _alunos:function(){ return alunos(filtrar()); }, _draw:draw };
+  window.AcompAPI={ _F:F, _alunos:function(){ return alunos(filtrar()); }, _draw:draw, U:{ serieDe:serieDe, letraDe:letraDe, nota:nota, discNomes:discNomes, perDe:perDe } };
 }
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ try{ mount(); }catch(e){} }); else { try{ mount(); }catch(e){} }
 })();
+</script>
+<script id="planilha-js">
+(function(){
+"use strict";
+/* ============ LANÇAR NA PLANILHA DA ESCOLA (aditivo) ============
+   Envia as notas (por disciplina) das correções para a planilha de rendimento da área,
+   por meio de um pequeno script (Apps Script) instalado na própria planilha.
+   Só LÊ as correções. O link e a senha ficam em "omr_planilha" (neste aparelho). */
+var LK="omr_planilha";
+function $(s,r){ return (r||document).querySelector(s); }
+function esc(s){ var d=document.createElement("div"); d.textContent=(s==null?"":String(s)); return d.innerHTML; }
+function lsGet(k,d){ try{ var v=localStorage.getItem(k); return v?JSON.parse(v):d; }catch(e){ return d; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+function norm(s){ return String(s==null?"":s).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/\s+/g," ").trim(); }
+function cfg(){ var c=lsGet(LK,{}); return { url:(c.url||"").trim(), senha:c.senha||"" }; }
+
+/* ---------- itens a enviar ---------- */
+function util(){ return window.AcompAPI&&window.AcompAPI.U; }
+function periodos(){
+  var U=util(), set={}, ult="", ultTs="";
+  if(!U) return { lista:[], padrao:"4" };
+  store.res.forEach(function(r){ var p=U.perDe(r); if(!p) return; set[p]=(set[p]||0)+1; var ts=r.ts||""; if(ts>=ultTs){ ultTs=ts; ult=p; } });
+  return { lista:Object.keys(set).sort(), padrao: ult||"4" };
+}
+function montar(per){
+  var U=util(), m={}, semTurma=0, alunos={};
+  store.res.forEach(function(r){
+    if(U.perDe(r)!==per) return;
+    var nome=String(r.name||r.aluno||"").trim(); if(!nome) return;
+    var s=U.serieDe(r), l=U.letraDe(r); if(!s||!l){ semTurma++; return; }
+    var aba=s+"º "+l;
+    U.discNomes(r).forEach(function(d){
+      var n=U.nota(r,d); if(n==null) return;
+      var k=aba+"|"+norm(nome)+"|"+norm(d), ts=r.ts||"";
+      if(!m[k]||ts>=m[k].ts) m[k]={aba:aba,nome:nome,disc:d,nota:n,ts:ts};
+      alunos[aba+"|"+norm(nome)]=1;
+    });
+  });
+  var itens=Object.keys(m).map(function(k){ var o=m[k]; return {aba:o.aba,nome:o.nome,disc:o.disc,nota:o.nota}; });
+  var abas={}, discs={}; itens.forEach(function(i){ abas[i.aba]=1; discs[i.disc]=1; });
+  return { itens:itens, semTurma:semTurma, nAlunos:Object.keys(alunos).length, abas:Object.keys(abas).sort(), discs:Object.keys(discs) };
+}
+
+/* ---------- conversa com a planilha ---------- */
+async function chamar(acao,extra){
+  var c=cfg(); if(!c.url) throw new Error("sem-link");
+  var ctl=("AbortController" in window)?new AbortController():null, to=setTimeout(function(){ try{ ctl&&ctl.abort(); }catch(e){} },120000);
+  var resp;
+  try{
+    resp=await fetch(c.url,{ method:"POST", body:JSON.stringify(Object.assign({acao:acao,senha:c.senha},extra||{})), redirect:"follow", signal:ctl?ctl.signal:undefined });
+  }catch(e){ clearTimeout(to); throw new Error("rede"); }
+  clearTimeout(to);
+  var j; try{ j=await resp.json(); }catch(e){ throw new Error("resposta"); }
+  if(!j||!j.ok){ throw new Error((j&&j.erro)||"erro"); }
+  return j;
+}
+function msgErro(e){
+  var m=String(e&&e.message||e);
+  if(m==="senha") return "A senha não confere com a do script da planilha.";
+  if(m==="sem-link") return "Informe o link do aplicativo da planilha.";
+  if(m==="rede"||m==="resposta") return "Não consegui falar com a planilha. Confira o link e se o aplicativo foi publicado com acesso para “Qualquer pessoa”.";
+  return "A planilha respondeu com erro: "+m;
+}
+
+/* ---------- janela ---------- */
+var OV=null, ST={ per:"", itens:null, previa:null, substituir:false, ocupado:false };
+function fechar(){ if(OV){ OV.remove(); OV=null; } }
+function lista(titulo,arr,n){
+  if(!arr||!arr.length) return "";
+  var mais=(n&&n>arr.length)?'<div class="hint" style="margin:4px 0 0">… e mais '+(n-arr.length)+'.</div>':"";
+  return '<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">'+esc(titulo)+' ('+(n||arr.length)+')</summary><div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.5">'+arr.map(function(x){ return esc(typeof x==="string"?x:(x.aba+" · "+x.nome+" · "+x.disc+" (atual "+x.atual+", nova "+String(x.nova).replace(".",",")+")")); }).join("<br>")+'</div>'+mais+'</details>';
+}
+function resumoPrevia(p){
+  var h='<div style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)">';
+  h+='<div><b>'+p.gravaveis+'</b> nota(s) prontas para lançar'+(p.substituiveis?' · <b>'+p.substituiveis+'</b> a substituir':'')+(p.iguais?' · '+p.iguais+' já iguais na planilha':'')+'.</div>';
+  h+=lista("Já preenchidas na planilha (não serão alteradas)",p.ocupadas,p.ocupadasN);
+  h+=lista("Alunos não encontrados na planilha",p.naoEncontrados,p.naoEncontradosN);
+  h+=lista("Nomes repetidos na aba (ignorados)",p.ambiguos,p.ambiguosN);
+  h+=lista("Células com fórmula (ignoradas)",p.formula,p.formulaN);
+  h+=lista("Notas inválidas",p.notaInvalida,p.notaInvalidaN);
+  if(p.semAba&&p.semAba.length) h+=lista("Turmas sem aba na planilha",p.semAba);
+  if(p.semColuna&&p.semColuna.length) h+=lista("Disciplinas sem coluna nesta planilha",p.semColuna);
+  if(p.cabecalhoInvalido&&p.cabecalhoInvalido.length) h+=lista("Cabeçalho não confere (nada foi gravado ali)",p.cabecalhoInvalido);
+  return h+'</div>';
+}
+function urlPlanilha(r){ return r.url?(r.url+(r.gid!=null?"#gid="+r.gid:"")):""; }
+function draw(){
+  if(!OV) return;
+  var c=cfg(), P=periodos(), body=OV.querySelector("#plBody");
+  if(!ST.per) ST.per=P.padrao;
+  var temCfg=!!c.url, mostraCfg=!temCfg||ST.editCfg;
+  var h='';
+  if(mostraCfg){
+    h+='<div class="fld" style="margin:0 0 10px"><span>Link do aplicativo da planilha</span><input id="plUrl" class="fldsel" style="width:100%" placeholder="https://script.google.com/macros/s/…/exec" value="'+esc(c.url)+'"></div>';
+    h+='<div class="fld" style="margin:0 0 10px"><span>Senha</span><input id="plSenha" class="fldsel" style="width:100%" type="password" autocomplete="off" value="'+esc(c.senha)+'"></div>';
+    h+='<div class="rowbtns"><button class="btn primary" id="plSalvar" type="button">Salvar e testar</button>'+(temCfg?'<button class="btn" id="plCancelaCfg" type="button">Cancelar</button>':'')+'</div>';
+    h+='<div class="hint" style="margin-top:10px"><span>Este é o aplicativo criado dentro da planilha de rendimento da sua área. Ele é configurado uma vez por aparelho.</span></div>';
+  } else {
+    var U=util();
+    h+='<label class="fld" style="margin:0 0 10px"><span>Período</span><select id="plPer" class="fldsel">'+["1","2","3","4"].map(function(p){ return '<option value="'+p+'"'+(p===ST.per?" selected":"")+'>'+p+'º período'+(P.lista.indexOf(p)<0?" (sem correções)":"")+'</option>'; }).join("")+'</select></label>';
+    if(!U){ h+='<div class="hint"><span>O módulo de análise não carregou. Atualize o app.</span></div>'; }
+    else {
+      if(!ST.itens) ST.itens=montar(ST.per);
+      var it=ST.itens;
+      if(!it.itens.length){ h+='<div class="hint"><span>Não há correções do '+esc(ST.per)+'º período com turma identificada.</span></div>'; }
+      else {
+        h+='<div>Serão enviadas <b>'+it.itens.length+'</b> nota(s) de <b>'+it.nAlunos+'</b> aluno(s), nas abas: <b>'+it.abas.map(esc).join(", ")+'</b>. Disciplinas: '+it.discs.map(esc).join(", ")+'. O lançamento vai para a coluna <b>AV 2</b> do '+esc(ST.per)+'º bimestre.</div>';
+        if(it.semTurma) h+='<div class="hint" style="margin-top:8px"><span>'+it.semTurma+' correção(ões) sem turma identificada ficaram de fora.</span></div>';
+        h+='<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="plSubst"'+(ST.substituir?" checked":"")+'> Substituir notas já preenchidas na planilha</label>';
+        h+='<div class="rowbtns" style="margin-top:12px"><button class="btn" id="plPrevia" type="button"'+(ST.ocupado?" disabled":"")+'>Conferir na planilha</button>';
+        if(ST.previa&&ST.previa.acao==="previa"&&(ST.previa.gravaveis+ST.previa.substituiveis)>0) h+='<button class="btn primary" id="plGravar" type="button"'+(ST.ocupado?" disabled":"")+'>Lançar '+(ST.previa.gravaveis+ST.previa.substituiveis)+' nota(s)</button>';
+        h+='</div>';
+        if(ST.msg) h+='<div class="hint" style="margin-top:10px"><span>'+esc(ST.msg)+'</span></div>';
+        if(ST.previa) h+=resumoPrevia(ST.previa);
+        if(ST.feito){ var u=urlPlanilha(ST.feito); h+='<div style="margin-top:12px"><b>'+ST.feito.escritas+'</b> nota(s) lançada(s) em “'+esc(ST.feito.titulo||"planilha")+'”.'+(u?' <a class="btn primary" style="display:inline-block;margin-top:8px" target="_blank" rel="noopener" href="'+esc(u)+'">Abrir planilha</a>':'')+'</div>'; }
+      }
+    }
+    h+='<div style="margin-top:14px"><button class="btn" id="plCfg" type="button" style="font-size:13px">Configurar link da planilha</button></div>';
+  }
+  body.innerHTML=h; liga();
+}
+function liga(){
+  var b=OV.querySelector("#plBody");
+  var s=b.querySelector("#plSalvar"); if(s) s.onclick=async function(){
+    var url=(b.querySelector("#plUrl").value||"").trim(), senha=b.querySelector("#plSenha").value||"";
+    if(!/^https:\/\/script\.google\.com\/.+\/exec/.test(url)){ toast("O link deve começar com https://script.google.com e terminar em /exec."); return; }
+    lsSet(LK,{url:url,senha:senha}); s.disabled=true;
+    try{ var r=await chamar("testar"); ST.editCfg=false; ST.msg="Conectado à planilha “"+r.planilha+"”."; ST.previa=null; ST.feito=null; }
+    catch(e){ ST.editCfg=true; toast(msgErro(e)); }
+    s.disabled=false; draw();
+  };
+  var cc=b.querySelector("#plCancelaCfg"); if(cc) cc.onclick=function(){ ST.editCfg=false; draw(); };
+  var cf=b.querySelector("#plCfg"); if(cf) cf.onclick=function(){ ST.editCfg=true; draw(); };
+  var pe=b.querySelector("#plPer"); if(pe) pe.onchange=function(){ ST.per=pe.value; ST.itens=null; ST.previa=null; ST.feito=null; ST.msg=""; draw(); };
+  var sb=b.querySelector("#plSubst"); if(sb) sb.onchange=function(){ ST.substituir=sb.checked; ST.previa=null; ST.feito=null; draw(); };
+  var pv=b.querySelector("#plPrevia"); if(pv) pv.onclick=function(){ enviar("previa"); };
+  var gr=b.querySelector("#plGravar"); if(gr) gr.onclick=function(){ enviar("gravar"); };
+}
+async function enviar(acao){
+  if(ST.ocupado||!ST.itens) return;
+  ST.ocupado=true; ST.msg=acao==="previa"?"Conferindo na planilha…":"Lançando as notas…"; draw();
+  try{
+    var r=await chamar(acao,{ bim:ST.per, substituir:ST.substituir, itens:ST.itens.itens });
+    ST.msg="";
+    if(acao==="previa"){ ST.previa=r; ST.feito=null; }
+    else {
+      ST.previa=r; ST.feito=r; ST.msg="";
+      var u=urlPlanilha(r); if(u&&r.escritas>0){ try{ var w=window.open(u,"_blank"); if(!w) ST.msg="Lançado. Toque em “Abrir planilha” para ver."; }catch(e){} }
+    }
+  }catch(e){ ST.msg=""; toast(msgErro(e)); }
+  ST.ocupado=false; draw();
+}
+function abrir(){
+  fechar(); ST={ per:"", itens:null, previa:null, substituir:false, ocupado:false, msg:"", editCfg:false, feito:null };
+  OV=document.createElement("div"); OV.id="plOv";
+  OV.style.cssText="position:fixed;inset:0;background:rgba(10,18,32,.55);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow:auto";
+  OV.innerHTML='<div role="dialog" aria-modal="true" style="background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;max-width:560px;width:100%;margin:auto;padding:20px;box-shadow:0 18px 50px rgba(10,18,32,.35)"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><h2 style="margin:0">Lançar na planilha da escola</h2><button class="btn" id="plX" type="button" aria-label="Fechar">✕</button></div><div class="sub" style="margin:4px 0 14px">Envia as notas de cada disciplina para a planilha de rendimento da área, sem baixar arquivo.</div><div id="plBody"></div></div>';
+  document.body.appendChild(OV);
+  OV.addEventListener("click",function(e){ if(e.target===OV) fechar(); });
+  OV.querySelector("#plX").onclick=fechar;
+  draw();
+}
+function mount(){
+  var ref=$("#clearNotasBtn"); if(!ref||$("#plBtn")) return;
+  var b=document.createElement("button"); b.className="btn"; b.id="plBtn"; b.type="button";
+  b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg> Lançar na planilha da escola';
+  b.onclick=abrir; ref.parentNode.insertBefore(b,ref);
+  /* some junto com os botões de exportar quando outra visão está ativa */
+  var seg=$("#notasSeg"); if(seg) seg.addEventListener("click",function(e){ var s=e.target.closest&&e.target.closest(".segbtn"); if(!s) return; setTimeout(function(){ b.style.display=(s.dataset.view==="notas")?"":"none"; },0); },true);
+  window.PlanilhaAPI={ _montar:montar, _abrir:abrir };
+}
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ try{ mount(); }catch(e){} }); else { try{ mount(); }catch(e){} }
+})();
+
 </script>
 </body>
 </html>
